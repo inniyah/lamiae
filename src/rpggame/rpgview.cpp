@@ -38,6 +38,14 @@ namespace view
 	VARF(moveprofile, 0, 0, 2, resetstate());
 	VAR(airjumps, 0, 0, 100);          // extra jumps allowed before landing again
 
+	// What the player uses (the "hover" reference, see worlduse)
+	//   0: whatever the crosshair points at, within reach
+	//   1: the closest thing in front of the player
+	//   2: 1 under the follow camera, which has no crosshair, otherwise 0
+	VAR(hovermode, 0, 2, 2);
+	FVAR(hoverreach, 0, 12, 1024);     // for 1: the biggest gap between the player and what it can use
+	VAR(hovermarker, 0, 1, 2);         // name it above the chosen thing: 0 never, 1 when chosen by closeness, 2 always
+
 	static bool planeset = false, camset = false;
 	static float planeoffset = 0;
 	static vec camfocus(0, 0, 0);
@@ -181,6 +189,76 @@ namespace view
 		d->move = 1;
 		d->strafe = 0;
 	}
+
+	bool usenearby()
+	{
+		return hovermode == 1 || (hovermode == 2 && camprofile == 1 && !editmode);
+	}
+
+	// The closest thing the player can reach that is in front of it, or that
+	// it is touching from any side. Platforms are left out: the player stands
+	// on them all the time.
+	rpgent *nearby(rpgent *d)
+	{
+		if(!game::curmap || d->state == CS_DEAD) return NULL;
+
+		vec facing(d->yaw * RAD, 0.0f);
+		float dbottom = d->o.z - d->eyeheight, dtop = d->o.z + d->aboveeye;
+		rpgent *best = NULL;
+		float bestscore = 1e16f;
+
+		loopv(game::curmap->objs)
+		{
+			rpgent *o = game::curmap->objs[i];
+			if(o == d || o->type() == ENT_PLATFORM) continue;
+
+			vec delta = vec(o->o).sub(d->o);
+			delta.z = 0;
+			float hdist = delta.magnitude(),
+			      gap = hdist - o->radius - d->radius,
+			      obottom = o->o.z - o->eyeheight, otop = o->o.z + o->aboveeye,
+			      vgap = max(0.0f, max(obottom - dtop, dbottom - otop));
+			if(gap > hoverreach || vgap > hoverreach) continue;
+
+			float front = hdist > 1e-3f ? delta.dot(facing) / hdist : 1;
+			if(front < 0 && gap > 0) continue; // behind the player and not touching it
+
+			vec hit, mid(o->o.x, o->o.y, (obottom + otop) / 2);
+			if(!raycubelos(d->o, mid, hit)) continue;
+
+			// closer is better, and straight ahead beats off to the side
+			float score = max(gap, 0.0f) + vgap + (1 - front) * hoverreach;
+			if(score < bestscore)
+			{
+				best = o;
+				bestscore = score;
+			}
+		}
+		return best;
+	}
+
+	static bool marked = false;
+
+	void markhover(rpgent *h)
+	{
+		marked = h && !editmode && !camera::cutscene && hovermarker && (hovermarker == 2 || usenearby());
+		if(!marked) return;
+
+		string name;
+		if(h->type() == ENT_ITEM && ((rpgitem *) h)->quantity > 1)
+			formatstring(name, "%s (%d)", h->getname(), ((rpgitem *) h)->quantity);
+		else
+			copystring(name, h->getname());
+
+		vec top(h->o.x, h->o.y, h->o.z + h->aboveeye + 3);
+		// grow with the distance so that it reads the same from a far camera
+		float size = clamp(camera1->o.dist(top) / 20, 2.0f, 16.0f);
+		particle_textcopy(top, name, PART_TEXT, 1, 0xFFE080, size);
+	}
+
+	// 1 when the thing the player would use is named above it, so the HUD
+	// need not name it again
+	ICOMMAND(hovermarked, "", (), intret(marked ? 1 : 0));
 
 	// Keep the player on the plane after it moved.
 	void postmove(rpgent *d)

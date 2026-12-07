@@ -637,16 +637,23 @@ namespace rpgscript
 		)
 		loopv(expiredtimers) timers.remove(expiredtimers[i]->name);
 
-		vec dir = vec(worldpos).sub(player1->o);
-		float maxdist = max(player1->maxheight, player1->radius) * 1.1f;
-		if(dir.squaredlen() > maxdist * maxdist)
-			dir.rescale(maxdist);
-		dir.add(player1->o);
+		rpgent *h = NULL;
+		if(view::usenearby())
+			h = view::nearby(player1);
+		else
+		{
+			vec dir = vec(worldpos).sub(player1->o);
+			float maxdist = max(player1->maxheight, player1->radius) * 1.1f;
+			if(dir.squaredlen() > maxdist * maxdist)
+				dir.rescale(maxdist);
+			dir.add(player1->o);
 
-		float dist;
-		rpgent *h = intersectclosest(player1->o, dir, player1, dist, 1);
+			float dist;
+			h = intersectclosest(player1->o, dir, player1, dist, 1);
+		}
 
 		hover->setref(h, true);
+		view::markhover(h);
 	}
 
 	void doitemscript(item *invokee, rpgent *invoker, uint *code)

@@ -353,6 +353,9 @@ namespace view
 	extern bool recomputecamera(physent *&camera1, physent &tempcamera, bool &detachedcamera);
 	extern void premove(rpgent *d);
 	extern void postmove(rpgent *d);
+	extern bool usenearby();
+	extern rpgent *nearby(rpgent *d);
+	extern void markhover(rpgent *h);
 }
 
 namespace rpggui
