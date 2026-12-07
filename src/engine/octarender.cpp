@@ -1297,6 +1297,7 @@ struct mergedface
 #define MAXMERGELEVEL 12
 static int vahasmerges = 0, vamergemax = 0;
 static vector<mergedface> vamerges[MAXMERGELEVEL+1];
+VAR(dbgmerges, 0, 0, 1);
 
 int genmergedfaces(cube &c, const ivec &co, int size, int minlevel = -1)
 {
@@ -1688,6 +1689,12 @@ void octarender()                               // creates va s for all leaf cub
     recalcprogress = 0;
     varoot.setsize(0);
     updateva(worldroot, ivec(0, 0, 0), worldsize/2, csi-1);
+    // merged faces move up the octree until the cube that contains them adds them; with consistent
+    // data none are left, but with corrupted data some can be, and they point into this world's
+    // cubes: drop them before the world they point into is freed
+    int leftover = 0;
+    loopi(MAXMERGELEVEL+1) { leftover += vamerges[i].length(); vamerges[i].setsize(0); }
+    if(leftover && dbgmerges) conoutf(CON_DEBUG, "dropped %d merged faces without a cube", leftover);
     loadprogress = 0;
     flushvbo();
 
