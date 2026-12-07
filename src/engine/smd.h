@@ -20,7 +20,7 @@ struct smd : skelloader<smd>
 
     struct smdmeshgroup : skelmeshgroup
     {
-        enum { MAXANIMBONES = 1<<22 }; // frames * bones in one animation
+        enum { MAXANIMBONES = 1<<22, MAXTRIS = 1<<22 }; // frames * bones in one animation, triangles per mesh
 
         smdmeshgroup()
         {
@@ -116,29 +116,32 @@ struct smd : skelloader<smd>
             void finalize()
             {
                 if(verts.empty() || tris.empty()) return;
+                const int oldverts = mesh->numverts, oldtris = mesh->numtris;
                 // triangles index vertices with ushorts
-                if(mesh->numverts < 0 || mesh->numtris < 0 || mesh->numverts + verts.length() > 0x10000)
+                if(oldverts < 0 || oldverts + verts.length() > 0x10000 ||
+                   oldtris < 0 || oldtris > MAXTRIS - tris.length())
                 {
-                    conoutf(CON_ERROR, "smd: mesh %s has too many vertices", mesh->name);
+                    conoutf(CON_ERROR, "smd: mesh %s is too big", mesh->name);
                     return;
                 }
-                vert *mverts = new vert[mesh->numverts + verts.length()];
-                if(mesh->numverts)
+                const int numverts = oldverts + verts.length(), numtris = oldtris + tris.length();
+                vert *mverts = new vert[numverts];
+                if(oldverts)
                 {
-                    memcpy(mverts, mesh->verts, mesh->numverts*sizeof(vert));
+                    memcpy(mverts, mesh->verts, oldverts*sizeof(vert));
                     delete[] mesh->verts;
                 }
-                memcpy(&mverts[mesh->numverts], verts.getbuf(), verts.length()*sizeof(vert));
-                mesh->numverts += verts.length();
+                memcpy(&mverts[oldverts], verts.getbuf(), verts.length()*sizeof(vert));
+                mesh->numverts = numverts;
                 mesh->verts = mverts;
-                tri *mtris = new tri[mesh->numtris + tris.length()];
-                if(mesh->numtris)
+                tri *mtris = new tri[numtris];
+                if(oldtris)
                 {
-                    memcpy(mtris, mesh->tris, mesh->numtris*sizeof(tri));
+                    memcpy(mtris, mesh->tris, oldtris*sizeof(tri));
                     delete[] mesh->tris;
                 }
-                memcpy(&mtris[mesh->numtris], tris.getbuf(), tris.length()*sizeof(tri));
-                mesh->numtris += tris.length();
+                memcpy(&mtris[oldtris], tris.getbuf(), tris.length()*sizeof(tri));
+                mesh->numtris = numtris;
                 mesh->tris = mtris;
                 mesh->calctangents();
             }
