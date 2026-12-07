@@ -709,20 +709,19 @@ int faceconvexity(const ivec v[4])
     // 1 if convex, -1 if concave, 0 if flat
 }
 
+// callers only use the sign; the same scaling as always, but in 64 bits, since stored vertices of
+// big faces (and of corrupted maps) overflow 32 bit products
 int faceconvexity(const vertinfo *verts, int numverts, int size)
 {
     if(numverts < 4) return 0;
-    ivec v0 = verts[0].getxyz(),
-         e1 = verts[1].getxyz().sub(v0),
-         e2 = verts[2].getxyz().sub(v0),
-         n;
-    if(size >= (8<<5))
-    {
-        if(size >= (8<<10)) n.cross(e1.shr(10), e2.shr(10));
-        else n.cross(e1, e2).shr(10);
-    }
-    else n.cross(e1, e2);
-    return verts[3].getxyz().sub(v0).dot(n);
+    ivec v0 = verts[0].getxyz(), a = verts[1].getxyz().sub(v0), b = verts[2].getxyz().sub(v0), d = verts[3].getxyz().sub(v0);
+    int64_t e1[3] = { a.x, a.y, a.z }, e2[3] = { b.x, b.y, b.z };
+    int preshift = size >= (8<<10) ? 10 : 0, postshift = size >= (8<<5) && !preshift ? 10 : 0;
+    loopk(3) { e1[k] >>= preshift; e2[k] >>= preshift; }
+    int64_t n[3] = { e1[1]*e2[2] - e1[2]*e2[1], e1[2]*e2[0] - e1[0]*e2[2], e1[0]*e2[1] - e1[1]*e2[0] };
+    loopk(3) n[k] >>= postshift;
+    int64_t r = d.x*n[0] + d.y*n[1] + d.z*n[2];
+    return r > 0 ? 1 : (r < 0 ? -1 : 0);
 }
 
 int faceconvexity(const ivec v[4], int &vis)
@@ -820,11 +819,11 @@ static inline int clipfacevecy(const ivec2 &o, const ivec2 &dir, int cx, int cy,
     }
     else if(cx <= o.x+dir.x || cx >= o.x) return 0;
 
-    int t = (o.y-cy) + (cx-o.x)*dir.y/dir.x;
+    int64_t t = int64_t(o.y-cy) + int64_t(cx-o.x)*dir.y/dir.x; // 64 bits: coordinates reach 2^19 in big worlds
     if(t <= 0 || t >= size) return 0;
 
     r.x = cx;
-    r.y = cy + t;
+    r.y = cy + int(t);
     return 1;
 }
 
@@ -836,10 +835,10 @@ static inline int clipfacevecx(const ivec2 &o, const ivec2 &dir, int cx, int cy,
     }
     else if(cy <= o.y+dir.y || cy >= o.y) return 0;
 
-    int t = (o.x-cx) + (cy-o.y)*dir.x/dir.y;
+    int64_t t = int64_t(o.x-cx) + int64_t(cy-o.y)*dir.x/dir.y;
     if(t <= 0 || t >= size) return 0;
 
-    r.x = cx + t;
+    r.x = cx + int(t);
     r.y = cy;
     return 1;
 }
@@ -867,26 +866,36 @@ static inline int clipfacevec(const ivec2 &o, const ivec2 &dir, int cx, int cy, 
 
 static inline bool insideface(const ivec2 *p, int nump, const ivec2 *o, int numo)
 {
+    if(numo <= 0) return false; // the loop below wouldn't run, but o[numo-1] would read before the array
+    // cross products of face vectors (1/8 units, up to 2^19 in big worlds) need 64 bits
+    #define CROSS64(a, b) (int64_t((a).x)*(b).y - int64_t((a).y)*(b).x)
     int bounds = 0;
     ivec2 prev = o[numo-1];
     loopi(numo)
     {
         const ivec2 &cur = o[i];
         ivec2 dir = ivec2(cur).sub(prev);
-        int offset = dir.cross(prev);
-        loopj(nump) if(dir.cross(p[j]) > offset) return false;
+        int64_t offset = CROSS64(dir, prev);
+        loopj(nump) if(CROSS64(dir, p[j]) > offset) return false;
         bounds++;
         prev = cur;
     }
+    #undef CROSS64
     return bounds>=3;
 }
 
+// clipping a face of up to 4 vertices gives at most 2 points per edge plus the 4 corners: 8 for a convex
+// face, but up to 12 for odd ones (e.g. from corrupted maps), so the buffers must hold 12
+#define MAXCLIPVECS 12
 static inline int clipfacevecs(const ivec2 *o, int numo, int cx, int cy, int size, ivec2 *rvecs)
 {
     cx <<= 3;
     cy <<= 3;
     size <<= 3;
 
+    // genfacevecs() gives no vectors for a face that doesn't touch the cube's side; nothing to clip then,
+    // and o[numo-1] would read before the array
+    if(numo <= 0) return 0;
     int r = 0;
     ivec2 prev = o[numo-1];
     loopi(numo)
@@ -897,7 +906,7 @@ static inline int clipfacevecs(const ivec2 *o, int numo, int cx, int cy, int siz
     }
     ivec2 corner[4] = {ivec2(cx, cy), ivec2(cx+size, cy), ivec2(cx+size, cy+size), ivec2(cx, cy+size)};
     loopi(4) if(insideface(&corner[i], 1, o, numo)) rvecs[r++] = corner[i];
-    ASSERT(r <= 8);
+    ASSERT(r <= MAXCLIPVECS);
     return r;
 }
 
@@ -927,14 +936,14 @@ static inline bool occludesface(const cube &c, int orient, const ivec &o, int si
         {
             if(nmat != MAT_AIR && (c.material&matmask) == nmat)
             {
-                ivec2 nf[8];
+                ivec2 nf[MAXCLIPVECS];
                 return clipfacevecs(vf, numv, o[C[dim]], o[R[dim]], size, nf) < 3;
             }
             if(vmat != MAT_AIR && ((c.material&matmask) == vmat || (isliquid(vmat) && isclipped(c.material&MATF_VOLUME)))) return true;
         }
         if(isentirelysolid(c)) return true;
         if(touchingface(c, orient) && faceedges(c, orient) == F_SOLID) return true;
-        ivec2 cf[8];
+        ivec2 cf[MAXCLIPVECS];
         int numc = clipfacevecs(vf, numv, o[C[dim]], o[R[dim]], size, cf);
         if(numc < 3) return true;
         if(isempty(c) || notouchingface(c, orient)) return false;
