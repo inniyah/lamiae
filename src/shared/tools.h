@@ -338,7 +338,7 @@ struct databuf
             numvals = maxlen - len;
             flags |= OVERWROTE;
         }
-        memcpy(&buf[len], (const void *)vals, numvals*sizeof(T));
+        if(numvals > 0) memcpy(&buf[len], (const void *)vals, numvals*sizeof(T)); // vals may be NULL when empty
         len += numvals;
     }
 

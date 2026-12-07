@@ -3764,7 +3764,7 @@ void writepngchunk(stream *f, const char *type, uchar *data = NULL, uint len = 0
 {
     f->putbig<uint>(len);
     f->write(type, 4);
-    f->write(data, len);
+    if(len) f->write(data, len); // chunks like IEND have no data
 
     uint crc = crc32(0, Z_NULL, 0);
     crc = crc32(crc, (const Bytef *)type, 4);

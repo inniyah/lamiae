@@ -1133,7 +1133,7 @@ static inline void compilestr(vector<uint> &code, const char *word, int len, boo
         uint u;
     } end;
     end.u = 0;
-    memcpy(end.c, word + len - endlen, endlen);
+    if(endlen) memcpy(end.c, word + len - endlen, endlen); // word may be NULL for an empty string
     code.add(end.u);
 }
 

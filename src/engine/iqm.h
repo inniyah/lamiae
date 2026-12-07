@@ -108,16 +108,17 @@ struct iqm : skelloader<iqm>
         }
 
         // true if num elements of the given size starting at ofs lie inside the file data
-        // (the header itself is not kept in the buffer, so offsets must point past it)
-        static bool iqmrange(const iqmheader &hdr, uint ofs, uint num, size_t size)
+        // (the header itself is not kept in the buffer, so offsets must point past it),
+        // and are aligned for their type, as the IQM exporter writes them
+        static bool iqmrange(const iqmheader &hdr, uint ofs, uint num, size_t size, uint align = 4)
         {
             if(!num) return true;
-            return ofs >= sizeof(iqmheader) && ofs <= hdr.filesize && uint64_t(num)*size <= hdr.filesize - ofs;
+            return ofs >= sizeof(iqmheader) && ofs%align == 0 && ofs <= hdr.filesize && uint64_t(num)*size <= hdr.filesize - ofs;
         }
 
         static bool checkiqm(const iqmheader &hdr, uchar *buf)
         {
-            if(!iqmrange(hdr, hdr.ofs_text, hdr.num_text, 1) ||
+            if(!iqmrange(hdr, hdr.ofs_text, hdr.num_text, 1, 1) ||
                !iqmrange(hdr, hdr.ofs_meshes, hdr.num_meshes, sizeof(iqmmesh)) ||
                !iqmrange(hdr, hdr.ofs_vertexarrays, hdr.num_vertexarrays, sizeof(iqmvertexarray)) ||
                !iqmrange(hdr, hdr.ofs_triangles, hdr.num_triangles, sizeof(iqmtriangle)) ||
@@ -151,7 +152,7 @@ struct iqm : skelloader<iqm>
             loopi(hdr.num_vertexarrays)
             {
                 iqmvertexarray &va = vas[i];
-                if(va.type <= IQM_BLENDWEIGHTS && !iqmrange(hdr, va.offset, hdr.num_vertexes, size_t(va.size)*(va.format == IQM_FLOAT ? sizeof(float) : 1)))
+                if(va.type <= IQM_BLENDWEIGHTS && !iqmrange(hdr, va.offset, hdr.num_vertexes, size_t(va.size)*(va.format == IQM_FLOAT ? sizeof(float) : 1), va.format == IQM_FLOAT ? 4 : 1))
                     return false;
                 switch(va.type)
                 {
@@ -342,7 +343,7 @@ struct iqm : skelloader<iqm>
                 sa->frame = skel->numframes;
                 sa->range = a.num_frames;
                 dualquat *animbones = new dualquat[(skel->numframes+a.num_frames)*skel->numbones];
-                if(skel->bones)
+                if(skel->framebones) // NULL until the first animation is loaded
                 {
                     memcpy(animbones, skel->framebones, skel->numframes*skel->numbones*sizeof(dualquat));
                     delete[] skel->framebones;
