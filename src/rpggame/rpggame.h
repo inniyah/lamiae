@@ -1661,6 +1661,12 @@ struct rpgchar : rpgent
 	float health, mana;
 	float scale;
 
+	// how fast it runs and how hard it jumps before anything else counts;
+	// with movestats the RPG stats (agility, carried weight) and status
+	// effects modify them, without it only status effects and size do
+	float movespeed, jumpspeed;
+	bool movestats;
+
 	int lastaction, lastai, lastpain;
 	int charge;
 	bool primary, secondary;
@@ -1704,6 +1710,7 @@ struct rpgchar : rpgent
 
 	::inventory *getinventory() { return &inventory; }
 	int pickup(rpgitem *it);
+	void getspeeds(float &speed, float &jump) const;
 
 	//character specific stuff
 	bool checkammo(equipment &eq, equipment *&quiver, bool remove = false);
@@ -1712,7 +1719,7 @@ struct rpgchar : rpgent
 
 	void cleanup();
 
-	rpgchar() : name(NULL), mdl(newstring(DEFAULTMODEL)), portrait(NULL), colour(1, 1, 1), script(DEFAULTCHARSCR), faction(DEFAULTFACTION), merchant(NULL), base(stats(this)), inventory(this, &equipped), scale(1), lastaction(0), lastai(0), lastpain(0), charge(0), primary(false), secondary(false), lastprimary(false), lastsecondary(false), attack(NULL), aiflags(0), target(NULL), forceanim(0)
+	rpgchar() : name(NULL), mdl(newstring(DEFAULTMODEL)), portrait(NULL), colour(1, 1, 1), script(DEFAULTCHARSCR), faction(DEFAULTFACTION), merchant(NULL), base(stats(this)), inventory(this, &equipped), scale(1), movespeed(40), jumpspeed(80), movestats(true), lastaction(0), lastai(0), lastpain(0), charge(0), primary(false), secondary(false), lastprimary(false), lastsecondary(false), attack(NULL), aiflags(0), target(NULL), forceanim(0)
 	{
 		health = base.getmaxhp();
 		mana = base.getmaxmp();

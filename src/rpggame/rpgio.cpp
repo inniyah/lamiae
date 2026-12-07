@@ -4,7 +4,8 @@ extern bool reloadtexture(const char *name); //texture.cpp
 
 namespace rpgio
 {
-	#define SAVE_VERSION 51
+	// 52: characters store movespeed, jumpspeed and movestats
+	#define SAVE_VERSION 52
 	#define COMPAT_VERSION 51
 	#define SAVE_MAGIC "RPGS"
 
@@ -89,6 +90,7 @@ namespace rpgio
 	};
 
 	bool abort = false;
+	int loadversion = SAVE_VERSION; // version of the save being read
 	mapinfo *lastmap = NULL;
 
 	rpgent *entfromnum(int num)
@@ -531,6 +533,12 @@ namespace rpgio
 				loading->mana = f->getlil<float>();
 				loading->scale = f->getlil<float>();
 				loading->lastaction = f->getlil<int>() + lastmillis;
+				if(loadversion >= 52)
+				{
+					loading->movespeed = f->getlil<float>();
+					loading->jumpspeed = f->getlil<float>();
+					loading->movestats = f->getchar() != 0;
+				}
 
 				vector<item *> items;
 				int num = f->getlil<int>();
@@ -828,6 +836,9 @@ namespace rpgio
 				f->putlil(saving->mana);
 				f->putlil(saving->scale);
 				f->putlil(saving->lastaction - lastmillis);
+				f->putlil(saving->movespeed);
+				f->putlil(saving->jumpspeed);
+				f->putchar(saving->movestats ? 1 : 0);
 
 				vector<item *> items;
 				enumerate(saving->inventory.stacks, vector<item *>, stack,
@@ -1769,6 +1780,7 @@ namespace rpgio
 		}
 		if(DEBUG_IO)
 			DEBUGF("supported save: %i  %4.4s", hdr.sversion, hdr.magic);
+		loadversion = hdr.sversion;
 
 		vector<mapinfo *> maps;
 		const char *data = readstring(f);

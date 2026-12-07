@@ -464,7 +464,7 @@ void rpgchar::update()
 	}
 	else
 	{
-		base.setspeeds(maxspeed, jumpvel);
+		getspeeds(maxspeed, jumpvel);
 		mana =   min<float>(base.getmaxmp(),   mana + (base.getmpregen() * curtime / 1000.0f));
 		health = min<float>(base.getmaxhp(), health + (base.gethpregen() * curtime / 1000.0f));
 
@@ -895,6 +895,18 @@ bool rpgchar::validate()
 	}
 
 	return true;
+}
+
+void rpgchar::getspeeds(float &speed, float &jump) const
+{
+	if(movestats)
+	{
+		base.setspeeds(speed, jump);
+		return;
+	}
+	float mul = .2f + getscale() * 0.8f;
+	speed = max(0.0f, movespeed + base.deltamovespeed) * mul;
+	jump = max(0.0f, jumpspeed + base.deltajumpvel) * mul;
 }
 
 int rpgchar::pickup(rpgitem *it)

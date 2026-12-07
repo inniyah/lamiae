@@ -1135,6 +1135,9 @@ namespace game
 	FLOAT(health, 0, e->base.getmaxhp())
 	FLOAT(mana, 0, e->base.getmaxmp())
 	FLOAT(scale, 0.2, 5);
+	FLOAT(movespeed, 0, 1000)
+	FLOAT(jumpspeed, 0, 1000)
+	BOOL(movestats)
 
 	#undef START
 	#undef INIT

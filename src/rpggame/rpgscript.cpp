@@ -1942,14 +1942,14 @@ namespace rpgscript
 	ICOMMAND(r_get_maxspeed, "s", (const char *ref),
 		getreference(r_get_maxspeed, ref, ent, ent->getchar(entidx), intret(0))
 		float spd; float jmp;
-		ent->getchar(entidx)->base.setspeeds(spd, jmp);
+		ent->getchar(entidx)->getspeeds(spd, jmp);
 		floatret(spd);
 	)
 
 	ICOMMAND(r_get_jumpvel, "s", (const char *ref),
 		getreference(r_get_jumpvel, ref, ent, ent->getchar(entidx), intret(0))
 		float spd; float jmp;
-		ent->getchar(entidx)->base.setspeeds(spd, jmp);
+		ent->getchar(entidx)->getspeeds(spd, jmp);
 		floatret(jmp);
 	)
 
