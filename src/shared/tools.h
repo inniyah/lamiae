@@ -28,6 +28,15 @@ typedef unsigned long long int ullong;
 #define RESTRICT
 #endif
 
+// tell the optimizer about an invariant that always holds; never use it to check input
+#if defined(__GNUC__) || defined(__clang__)
+#define ASSUME(c) do { if(!(c)) __builtin_unreachable(); } while(0)
+#elif defined(_MSC_VER)
+#define ASSUME(c) __assume(c)
+#else
+#define ASSUME(c) do {} while(0)
+#endif
+
 #ifdef __GNUC__
 #define UNUSED __attribute__((unused))
 #else
@@ -686,7 +695,7 @@ template <class T> struct vector
     bool empty() const { return ulen==0; }
 
     int capacity() const { return alen; }
-    int length() const { return ulen; }
+    int length() const { ASSUME(ulen >= 0); return ulen; }
     T &operator[](int i) { ASSERT(i>=0 && i<ulen); return buf[i]; }
     const T &operator[](int i) const { ASSERT(i >= 0 && i<ulen); return buf[i]; }
 

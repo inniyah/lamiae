@@ -1,3 +1,6 @@
+// an offset of n elements into the bound buffer object, for GL calls that take it as a pointer
+template<class T> static inline T *bufferoffset(size_t n) { return reinterpret_cast<T *>(n*sizeof(T)); }
+
 namespace gle
 {
     enum

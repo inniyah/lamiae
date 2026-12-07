@@ -232,6 +232,7 @@ struct vertmodel : animmodel
             }
             else
             {
+                if(numtags < 0 || numframes < 0) return false;
                 tag *newtags = new tag[(numtags+1)*numframes];
                 loopi(numframes)
                 {

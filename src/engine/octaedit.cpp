@@ -2039,7 +2039,7 @@ void mpeditface(int dir, int mode, selinfo &sel, bool local)
                         c.texture[i] = tex;
                 }
                 else loopi(6)
-                    c.texture[i] = o.children ? DEFAULT_GEOM : o.texture[i];
+                    c.texture[i] = o.children ? ushort(DEFAULT_GEOM) : o.texture[i];
             }
             else
                 emptyfaces(c);
@@ -2850,7 +2850,7 @@ void mpeditmat(int matid, int filter, selinfo &sel, bool local)
     if(filter >= 0)
     {
         filtermat = filter&0xFF;
-        filtermask = filtermat&(MATF_VOLUME|MATF_INDEX) ? MATF_VOLUME|MATF_INDEX : (filtermat&MATF_CLIP ? MATF_CLIP : filtermat);
+        filtermask = filtermat&(MATF_VOLUME|MATF_INDEX) ? MATF_VOLUME|MATF_INDEX : (filtermat&MATF_CLIP ? int(MATF_CLIP) : filtermat);
         filtergeom = filter&~0xFF;
     }
     if(matid < 0)

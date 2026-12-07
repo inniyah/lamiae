@@ -236,7 +236,7 @@ BIH::BIH(vector<mesh> &buildmeshes)
 {
     if(buildmeshes.empty()) return;
     loopv(buildmeshes) numtris += buildmeshes[i].numtris;
-    if(!numtris) return;
+    if(numtris <= 0) return;
 
     nummeshes = buildmeshes.length();
     meshes = new mesh[nummeshes];

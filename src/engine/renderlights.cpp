@@ -178,9 +178,10 @@ void setupao(int w, int h)
     aoh = sh;
 
     if(!aonoisetex) glGenTextures(1, &aonoisetex);
-    bvec *noise = new bvec[(1<<aonoise)*(1<<aonoise)];
-    loopk((1<<aonoise)*(1<<aonoise)) noise[k] = bvec(vec(rndscale(2)-1, rndscale(2)-1, 0).normalize());
-    createtexture(aonoisetex, 1<<aonoise, 1<<aonoise, noise, 0, 0, GL_RGB, GL_TEXTURE_2D);
+    int noisesize = 1<<clamp(aonoise, 0, 8); // same range as the aonoise variable
+    bvec *noise = new bvec[noisesize*noisesize];
+    loopk(noisesize*noisesize) noise[k] = bvec(vec(rndscale(2)-1, rndscale(2)-1, 0).normalize());
+    createtexture(aonoisetex, noisesize, noisesize, noise, 0, 0, GL_RGB, GL_TEXTURE_2D);
     delete[] noise;
 
     bool upscale = aoreduce && aobilateral && aobilateralupscale;
@@ -2848,7 +2849,7 @@ FVAR(depthtestlightsclamp, 0, 0.999995f, 1);
 VAR(depthfaillights, 0, 1, 1);
 FVAR(lightradiustweak, 1, 1.11f, 2);
 
-static inline void lightquad(float z = -1, float sx1 = -1, float sy1 = -1, float sx2 = 1, float sy2 = 1)
+static inline UNUSED void lightquad(float z = -1, float sx1 = -1, float sy1 = -1, float sx2 = 1, float sy2 = 1)
 {
     gle::begin(GL_TRIANGLE_STRIP);
     gle::attribf(sx2, sy1, z);

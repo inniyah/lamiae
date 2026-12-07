@@ -305,7 +305,7 @@ static inline bool modifyoctaent(int flags, int id)
     return ents.inrange(id) && modifyoctaent(flags, id, *ents[id]);
 }
 
-static inline void addentity(int id)        { modifyoctaent(MODOE_ADD|MODOE_UPDATEBB, id); }
+static inline UNUSED void addentity(int id)        { modifyoctaent(MODOE_ADD|MODOE_UPDATEBB, id); }
 static inline void addentityedit(int id)    { modifyoctaent(MODOE_ADD|MODOE_UPDATEBB|MODOE_CHANGED, id); }
 static inline void removeentity(int id)     { modifyoctaent(MODOE_UPDATEBB, id); }
 static inline void removeentityedit(int id) { modifyoctaent(MODOE_UPDATEBB|MODOE_CHANGED, id); }
@@ -1282,7 +1282,7 @@ void newent(tagval *args, int num)
 {
     if(noentedit() || num == 0) return;
     int type = findtype(args[0].getstr());
-    const int numattrs = getattrnum(type);
+    const int numattrs = max(getattrnum(type), 0);
     int *attrs = new int[numattrs];
 
     loopi(numattrs)
@@ -1382,7 +1382,7 @@ void entset(tagval *args, int num)
 {
     if(noentedit()) return;
     int type = num ? findtype(args[0].getstr()) : 0;
-    int numattrs = getattrnum(type);
+    int numattrs = max(getattrnum(type), 0);
     int *attrs = new int[numattrs];
 
     loopi(numattrs)

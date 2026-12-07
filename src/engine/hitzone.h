@@ -658,11 +658,12 @@ uchar skelhitdata::chooseid(skelmodel::skelmeshgroup *g, skelmodel::skelmesh *m,
 
 void skelhitdata::build(skelmodel::skelmeshgroup *g, const uchar *ids)
 {
-    if(numzones) return;
+    const int numbones = g->skel->numbones;
+    if(numzones || numbones <= 0) return;
 
     hashset<skelzoneinfo> infomap(256);
     vector<skelzoneinfo *> info;
-    skelzonebounds *bounds = new skelzonebounds[g->skel->numbones];
+    skelzonebounds *bounds = new skelzonebounds[numbones];
     numblends = g->blendcombos.length();
     loopv(g->blendcombos) if(!g->blendcombos[i].weights[1]) { numblends = i; break; }
     blendcache.bdata = numblends > 0 ? new dualquat[numblends] : NULL;

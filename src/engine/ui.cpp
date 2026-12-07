@@ -131,7 +131,7 @@ namespace UI
         gle::attribf(x    , y + h); gle::attribf(tx     , ty + th);
     }
 
-    static inline void quadtri(float x, float y, float w, float h, float tx = 0, float ty = 0, float tw = 1, float th = 1)
+    static inline UNUSED void quadtri(float x, float y, float w, float h, float tx = 0, float ty = 0, float tw = 1, float th = 1)
     {
         gle::attribf(x    , y    ); gle::attribf(tx     , ty     );
         gle::attribf(x + w, y    ); gle::attribf(tx + tw, ty     );

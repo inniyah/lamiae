@@ -879,7 +879,7 @@ ICOMMAND(set, "rT", (ident *id, tagval *v),
                 v->type = VAL_NULL;
                 break;
             }
-            // fall through
+            [[fallthrough]];
         default:
             debugcode("cannot redefine builtin %s with an alias", id->name);
             break;
@@ -894,7 +894,7 @@ bool addcommand(const char *name, identfun fun, const char *args, int type)
     if(args) for(const char *fmt = args; *fmt; fmt++) switch(*fmt)
     {
         case 'i': case 'b': case 'f': case 'F': case 't': case 'T': case 'E': case 'N': case 'D': if(numargs < MAXARGS) numargs++; break;
-        case '$': flags |= IDF_EMUVAR; // fall through
+        case '$': flags |= IDF_EMUVAR; [[fallthrough]];
         case 'S': case 's': case 'e': case 'r': if(numargs < MAXARGS) { argmask |= 1<<numargs; numargs++; } break;
         case '1': case '2': case '3': case '4': if(numargs < MAXARGS) fmt -= *fmt-'0'+1; break;
         case 'C': case 'V': limit = false; break;
@@ -1139,7 +1139,7 @@ static inline void compilestr(vector<uint> &code, const char *word, int len, boo
 
 static inline void compilestr(vector<uint> &code) { code.add(CODE_VALI|RET_STR); }
 static inline void compilestr(vector<uint> &code, const stringslice &word, bool macro = false) { compilestr(code, word.str, word.len, macro); }
-static inline void compilestr(vector<uint> &code, const char *word, bool macro = false) { compilestr(code, word, int(strlen(word)), macro); }
+static inline UNUSED void compilestr(vector<uint> &code, const char *word, bool macro = false) { compilestr(code, word, int(strlen(word)), macro); }
 
 static inline void compileunescapestring(vector<uint> &code, const char *&p, bool macro = false)
 {
@@ -1249,7 +1249,7 @@ static inline bool getbool(const char *s)
                 case '.': return !isdigit(s[2]) || parsefloat(s) != 0;
                 default: return true;
             }
-            // fall-through
+            [[fallthrough]];
         case '0':
         {
             char *end;
@@ -1476,6 +1476,7 @@ static bool compileblockstr(vector<uint> &code, const char *str, const char *end
             case '@':
             case ']':
                 if(str < end) { buf[len++] = *str++; break; }
+                [[fallthrough]]; // at the end of the string
             case '\0': goto done;
         }
     }
@@ -2401,12 +2402,12 @@ static const uint *runcode(const uint *code, tagval &result)
                 continue;
             case CODE_EXIT|RET_STR: case CODE_EXIT|RET_INT: case CODE_EXIT|RET_FLOAT:
                 forcearg(result, op&CODE_RET_MASK);
-                // fall-through
+                [[fallthrough]];
             case CODE_EXIT|RET_NULL:
                 goto exit;
             case CODE_RESULT_ARG|RET_STR: case CODE_RESULT_ARG|RET_INT: case CODE_RESULT_ARG|RET_FLOAT:
                 forcearg(result, op&CODE_RET_MASK);
-                // fall-through
+                [[fallthrough]];
             case CODE_RESULT_ARG|RET_NULL:
                 args[numargs++] = result;
                 result.setnull();
@@ -2898,7 +2899,7 @@ static const uint *runcode(const uint *code, tagval &result)
                 {
                     default:
                         if(!id->fun) FORCERESULT;
-                        // fall-through
+                        [[fallthrough]];
                     case ID_COMMAND:
                         freearg(idarg);
                         callcommand(id, &args[offset], callargs);
@@ -2965,7 +2966,7 @@ void executeret(ident *id, tagval *args, int numargs, bool lookup, tagval &resul
     {
         default:
             if(!id->fun) break;
-            // fall-through
+            [[fallthrough]];
         case ID_COMMAND:
             if(numargs < id->numargs)
             {

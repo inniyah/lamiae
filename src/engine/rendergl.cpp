@@ -1897,7 +1897,7 @@ static float findsurface(int fogmat, const vec &v, int &abovemat)
         int mat = c.material&MATF_VOLUME;
         if(mat != fogmat)
         {
-            abovemat = isliquid(mat) ? c.material : MAT_AIR;
+            abovemat = isliquid(mat) ? int(c.material) : int(MAT_AIR);
             return o.z;
         }
         o.z = co.z + csize;

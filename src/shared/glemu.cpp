@@ -94,7 +94,7 @@ namespace gle
             if(offset >= MAXQUADS) return;
             count = MAXQUADS - offset;
         }
-        glDrawRangeElements_(GL_TRIANGLES, offset*4, (offset + count)*4-1, count*6, GL_UNSIGNED_SHORT, (ushort *)0 + offset*6);
+        glDrawRangeElements_(GL_TRIANGLES, offset*4, (offset + count)*4-1, count*6, GL_UNSIGNED_SHORT, bufferoffset<ushort>(offset*6));
     }
 
     void defattrib(int type, int size, int format)
@@ -279,7 +279,7 @@ namespace gle
                 else glBufferSubData_(GL_ARRAY_BUFFER, vbooffset, attribbuf.length(), attribbuf.getbuf());
             }
             else glUnmapBuffer_(GL_ARRAY_BUFFER);
-            buf = (uchar *)0 + vbooffset;
+            buf = bufferoffset<uchar>(vbooffset);
             if(vertexsize == lastvertexsize && buf >= lastbuf)
             {
                 start = int(buf - lastbuf)/vertexsize;

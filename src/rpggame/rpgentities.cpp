@@ -49,6 +49,7 @@ namespace entities
 				case JUMPPAD:
 				case CHECKPOINT:
 					intents.add(i);
+					break;
 				default:
 					break;
 			}

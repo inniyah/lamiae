@@ -635,6 +635,7 @@ struct varenderer : partrenderer
 
     void init(int n)
     {
+        n = max(n, 1);
         DELETEA(parts);
         DELETEA(verts);
         parts = new particle[n];

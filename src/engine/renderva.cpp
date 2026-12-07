@@ -10,12 +10,12 @@ static inline void drawtris(GLsizei numindices, const GLvoid *indices, ushort mi
 
 static inline void drawvatris(vtxarray *va, GLsizei numindices, int offset)
 {
-    drawtris(numindices, (ushort *)0 + va->eoffset + offset, va->minvert, va->maxvert);
+    drawtris(numindices, bufferoffset<ushort>(va->eoffset + offset), va->minvert, va->maxvert);
 }
 
 static inline void drawvaskytris(vtxarray *va)
 {
-    drawtris(va->sky, (ushort *)0 + va->skyoffset, va->minvert, va->maxvert);
+    drawtris(va->sky, bufferoffset<ushort>(va->skyoffset), va->minvert, va->maxvert);
 }
 
 ///////// view frustrum culling ///////////////////////
@@ -52,7 +52,7 @@ int isvisiblesphere(float rad, const vec &cv)
     return v;
 }
 
-static inline int ishiddencube(const ivec &o, int size)
+static inline UNUSED int ishiddencube(const ivec &o, int size)
 {
     loopi(5) if(o.dist(vfcP[i]) < -vfcDfar[i]*size) return true;
     return false;
@@ -1509,7 +1509,7 @@ static void changeslottmus(renderstate &cur, int pass, Slot &slot, VSlot &vslot)
                         float scale = TEX_SCALE/detail.scale;
                         GLOBALPARAMF(detailscale, scale/t.t->xs, scale/t.t->ys);
                     }
-                    // fall-through
+                    [[fallthrough]];
                 case TEX_NORMAL:
                     bindslottex(cur, TEX_DETAIL + t.type, t.t);
                     break;
@@ -1601,7 +1601,7 @@ static void renderbatch(renderstate &cur, int pass, geombatch &b)
         ushort len = curbatch->es.length;
         if(len)
         {
-            drawtris(len, (ushort *)0 + curbatch->va->eoffset + curbatch->offset, curbatch->es.minvert, curbatch->es.maxvert);
+            drawtris(len, bufferoffset<ushort>(curbatch->va->eoffset + curbatch->offset), curbatch->es.minvert, curbatch->es.maxvert);
             vtris += len/3;
         }
         if(curbatch->batch < 0) break;
@@ -1667,10 +1667,9 @@ void renderzpass(renderstate &cur, vtxarray *va)
     if(!cur.depthmask) { cur.depthmask = true; glDepthMask(GL_TRUE); }
     if(cur.colormask) { cur.colormask = false; glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE); }
 
-    int firsttex = 0, numtris = va->tris, offset = 0;
+    int numtris = va->tris, offset = 0;
     if(cur.alphaing)
     {
-        firsttex += va->texs + va->blends;
         offset += 3*(va->tris + va->blendtris);
         numtris = va->alphatris;
         xtravertsva += 3*numtris;
@@ -2418,7 +2417,7 @@ static void renderdecalbatch(decalrenderer &cur, int pass, decalbatch &b)
         ushort len = curbatch->es.length;
         if(len)
         {
-            drawtris(len, (ushort *)0 + curbatch->va->decaloffset + curbatch->offset, curbatch->es.minvert, curbatch->es.maxvert);
+            drawtris(len, bufferoffset<ushort>(curbatch->va->decaloffset + curbatch->offset), curbatch->es.minvert, curbatch->es.maxvert);
             vtris += len/3;
         }
         if(curbatch->batch < 0) break;
@@ -2815,7 +2814,7 @@ void rendershadowmesh(shadowmesh *m)
         shadowdraw &d = shadowdraws[draw];
         if(ebuf != d.ebuf) { gle::bindebo(d.ebuf); ebuf = d.ebuf; }
         if(vbuf != d.vbuf) { gle::bindvbo(d.vbuf); vbuf = d.vbuf; gle::vertexpointer(sizeof(vec), 0); }
-        drawtris(3*d.tris, (ushort *)0 + d.offset, d.minvert, d.maxvert);
+        drawtris(3*d.tris, bufferoffset<ushort>(d.offset), d.minvert, d.maxvert);
         xtravertsva += 3*d.tris;
         draw = d.next;
     }

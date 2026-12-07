@@ -20,6 +20,12 @@ void operator delete(void *p) { if(p) free(p); }
 
 void operator delete[](void *p) { if(p) free(p); }
 
+// sized variants (C++14), called when the compiler knows the size; define them
+// explicitly so every delete goes through the same malloc/free pair as above
+void operator delete(void *p, size_t) { if(p) free(p); }
+
+void operator delete[](void *p, size_t) { if(p) free(p); }
+
 void *operator new(size_t size, bool err)
 {
     void *p = malloc(size);

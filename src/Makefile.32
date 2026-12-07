@@ -1,5 +1,5 @@
 ENET_CFLAGS= -m32
-CXXFLAGS?= -O3 -flto
+CXXFLAGS?= -O3 -flto=auto
 override CXXFLAGS+= -m32 -msse2 -mfpmath=sse
 
 MACHINE=32
