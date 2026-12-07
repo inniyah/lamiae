@@ -803,7 +803,7 @@ static inline void setvarchecked(ident *id, tagval *args, int numargs)
     int val = forceint(args[0]);
     if(id->flags&IDF_HEX && numargs > 1)
     {
-        val = (val << 16) | (forceint(args[1])<<8);
+        val = int((uint(val) << 16) | (uint(forceint(args[1]))<<8));
         if(numargs > 2) val |= forceint(args[2]);
     }
     setvarchecked(id, val);
@@ -1158,7 +1158,7 @@ static inline void compileunescapestring(vector<uint> &code, const char *&p, boo
 static inline void compileint(vector<uint> &code, int i = 0)
 {
     if(i >= -0x800000 && i <= 0x7FFFFF)
-        code.add(CODE_VALI|RET_INT|(i<<8));
+        code.add(CODE_VALI|RET_INT|(uint(i)<<8)); // unsigned: i may be negative
     else
     {
         code.add(CODE_VAL|RET_INT);
@@ -1223,7 +1223,7 @@ static inline void compileint(vector<uint> &code, const stringslice &word)
 static inline void compilefloat(vector<uint> &code, float f = 0.0f)
 {
     if(int(f) == f && f >= -0x800000 && f <= 0x7FFFFF)
-        code.add(CODE_VALI|RET_FLOAT|(int(f)<<8));
+        code.add(CODE_VALI|RET_FLOAT|(uint(int(f))<<8));
     else
     {
         union { float f; uint u; } conv;
@@ -2723,8 +2723,8 @@ static const uint *runcode(const uint *code, tagval &result)
             case CODE_IVAR|RET_STR: args[numargs++].setstr(newstring(intstr(*identmap[op>>8]->storage.i))); continue;
             case CODE_IVAR|RET_FLOAT: args[numargs++].setfloat(float(*identmap[op>>8]->storage.i)); continue;
             case CODE_IVAR1: setvarchecked(identmap[op>>8], args[--numargs].i); continue;
-            case CODE_IVAR2: numargs -= 2; setvarchecked(identmap[op>>8], (args[numargs].i<<16)|(args[numargs+1].i<<8)); continue;
-            case CODE_IVAR3: numargs -= 3; setvarchecked(identmap[op>>8], (args[numargs].i<<16)|(args[numargs+1].i<<8)|args[numargs+2].i); continue;
+            case CODE_IVAR2: numargs -= 2; setvarchecked(identmap[op>>8], int((uint(args[numargs].i)<<16)|(uint(args[numargs+1].i)<<8))); continue;
+            case CODE_IVAR3: numargs -= 3; setvarchecked(identmap[op>>8], int((uint(args[numargs].i)<<16)|(uint(args[numargs+1].i)<<8)|uint(args[numargs+2].i))); continue;
 
             case CODE_FVAR|RET_FLOAT: case CODE_FVAR|RET_NULL: args[numargs++].setfloat(*identmap[op>>8]->storage.f); continue;
             case CODE_FVAR|RET_STR: args[numargs++].setstr(newstring(floatstr(*identmap[op>>8]->storage.f))); continue;
@@ -4249,7 +4249,7 @@ MATHICMD(|, 0, );
 MATHICMD(^~, 0, );
 MATHICMD(&~, 0, );
 MATHICMD(|~, 0, );
-MATHCMD("<<", i, int, val = val2 < 32 ? val << max(val2, 0) : 0, 0, );
+MATHCMD("<<", i, int, val = val2 < 32 ? int(uint(val) << max(val2, 0)) : 0, 0, );
 MATHCMD(">>", i, int, val >>= clamp(val2, 0, 31), 0, );
 
 MATHFCMD(+, 0, );
