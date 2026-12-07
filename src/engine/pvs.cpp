@@ -1278,37 +1278,94 @@ void savepvs(stream *f)
     saveviewcells(f, *viewcells);
 }
 
-viewcellnode *loadviewcells(stream *f)
+// depth counts the levels left: the view cells subdivide the world, so they can't go deeper than it
+viewcellnode *loadviewcells(stream *f, int depth, bool &failed)
 {
     viewcellnode *p = new viewcellnode;
-    p->leafmask = f->getchar();
+    int leafmask = f->getchar();
+    if(leafmask < 0 || (leafmask != 0xFF && depth <= 0)) { failed = true; return p; }
+    p->leafmask = leafmask;
     loopi(8)
     {
-        if(p->leafmask&(1<<i)) p->children[i].pvs = f->getlil<int>();
-        else p->children[i].node = loadviewcells(f);
+        if(p->leafmask&(1<<i))
+        {
+            p->children[i].pvs = f->getlil<int>();
+            if(p->children[i].pvs < -1 || p->children[i].pvs >= pvs.length()) { p->children[i].pvs = -1; failed = true; }
+        }
+        else
+        {
+            p->children[i].node = loadviewcells(f, depth-1, failed);
+        }
+        if(failed)
+        {
+            // keep the node consistent for its destructor: unread children become empty leaves
+            for(int j = i+1; j < 8; j++) { p->leafmask |= 1<<j; p->children[j].pvs = -1; }
+            return p;
+        }
     }
     return p;
 }
 
+// checks that the PVS of a view cell only points inside itself: after the water bytes (len%9) come
+// 9 byte nodes, a leaf mask and 8 children, the non-leaf ones being forward jumps in nodes;
+// the tree can be no deeper than the world (pvsoccluded() halves the size at each level)
+static bool validpvsentry(const pvsdata &d, int maxdepth)
+{
+    int wbytes = d.len%9, numnodes = (d.len - wbytes)/9;
+    if(numnodes <= 0) return false;
+    const uchar *nodes = &pvsbuf[d.offset + wbytes];
+    vector<uchar> height;
+    height.pad(numnodes);
+    for(int i = numnodes-1; i >= 0; i--)
+    {
+        const uchar *n = &nodes[9*i];
+        int h = 1;
+        loopk(8) if(!(n[0]&(1<<k)))
+        {
+            int j = i + n[1+k];
+            if(n[1+k] == 0 || j >= numnodes) return false;
+            h = max(h, height[j] + 1);
+        }
+        if(h > maxdepth) return false;
+        height[i] = h;
+    }
+    return true;
+}
+
 void loadpvs(stream *f, int numpvs)
 {
+    bool failed = false;
     uint totallen = f->getlil<uint>();
     if(totallen & 0x80000000U)
     {
         totallen &= ~0x80000000U;
         numwaterplanes = f->getlil<uint>();
+        if(numwaterplanes > MAXWATERPVS) { numwaterplanes = 0; failed = true; }
         loopi(numwaterplanes) waterplanes[i].height = f->getlil<int>();
     }
-    int offset = 0;
-    loopi(numpvs)
+    uint offset = 0;
+    loopi(failed ? 0 : numpvs)
     {
         ushort len = f->getlil<ushort>();
         pvs.add(pvsdata(offset, len));
         offset += len;
+        if(offset > totallen) { failed = true; break; }
     }
-    f->read(pvsbuf.reserve(totallen).buf, totallen);
-    pvsbuf.advance(totallen);
-    viewcells = loadviewcells(f);
+    // read in pieces, so a corrupted length can't make us allocate more than the file holds
+    while(!failed && uint(pvsbuf.length()) < totallen)
+    {
+        int n = int(min(totallen - uint(pvsbuf.length()), 1U<<16));
+        int got = int(f->read(pvsbuf.reserve(n).buf, n));
+        pvsbuf.advance(got);
+        if(got < n) failed = true;
+    }
+    if(!failed) loopv(pvs) if(!validpvsentry(pvs[i], worldscale)) { failed = true; break; }
+    if(!failed) viewcells = loadviewcells(f, worldscale, failed);
+    if(failed)
+    {
+        conoutf(CON_WARN, "warning: invalid PVS data, ignoring it");
+        clearpvs();
+    }
 }
 
 int getnumviewcells() { return pvs.length(); }
