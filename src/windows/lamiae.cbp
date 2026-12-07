@@ -293,6 +293,7 @@
 		<Unit filename="../rpggame/rpggui.cpp" />
 		<Unit filename="../rpggame/rpghud.cpp" />
 		<Unit filename="../rpggame/rpgio.cpp" />
+		<Unit filename="../rpggame/rpginventory.cpp" />
 		<Unit filename="../rpggame/rpgitem.cpp" />
 		<Unit filename="../rpggame/rpgobstacle.cpp" />
 		<Unit filename="../rpggame/rpgplatform.cpp" />

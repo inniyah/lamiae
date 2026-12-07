@@ -73,6 +73,7 @@ struct timerscript;
 struct conddelayscript;
 struct effect;
 struct faction;
+struct inventory;
 struct item;
 struct inflict;
 struct journal;
@@ -903,15 +904,8 @@ struct rpgent : dynent
 	virtual void revive(bool spawn = true) {}
 	virtual void hit(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul, int flags, vec dir) = 0;
 
-	///inventory
-	virtual item *additem(const char *base, int q) {return NULL;}
-	virtual item *additem(item *it) {return NULL;}
-	virtual int drop(item *it, int q, bool spawn) {return 0;}
-	virtual int drop(const char *base, int q, bool spawn = false) {return 0;}
-	virtual int pickup(rpgitem *it) {return 0;}
-	virtual int getitemcount(const char *base) {return 0;}
-	virtual int getcount(item *it) {return 0;}
-	virtual float getweight() {return 0;}
+	///pieces an entity may have; NULL when it doesn't
+	virtual ::inventory *getinventory() { return NULL; }
 
 	///{de,con}structors
 	rpgent() : lasttouch(0), locals(-1)
@@ -1344,16 +1338,66 @@ struct rpgitem : rpgent, item
 	void init(const char *base);
 	bool validate();
 	float getscale() const { return temp.scale * scale; }
+	inline ::script *getscript() { return item::getscript(-1); }
+
+	// an item lying in the world acts as a one-stack inventory of itself
 	item *additem(const char *base, int q);
 	item *additem(item *it);
-	inline ::script *getscript() { return item::getscript(-1); }
-	int getcount(item *it);
 	int getitemcount(const char *base);
 	float getweight();
 
 	rpgitem() : lastupdate(0) {physent::type = ENT_INANIMATE;}
 	~rpgitem() {}
 };
+
+// A bag of items: the piece that characters and containers share.
+// Items are kept in stacks by their base (the name of their definition);
+// items of the same base that differ (durability, charges...) are separate
+// entries of the same stack.
+struct inventory
+{
+	rpgent *owner;                  // dropped items appear in front of it
+	vector<equipment *> *equipped;  // a character's equipped items, which still count as carried
+	hashtable<const char *, vector<item *> > stacks;
+
+	inventory(rpgent *owner, vector<equipment *> *equipped = NULL) : owner(owner), equipped(equipped) {}
+	~inventory() { enumerate(stacks, vector<item *>, stack, stack.deletecontents()); }
+
+	vector<item *> &stack(const char *base) { return stacks.access(base, vector<item *>()); }
+	vector<item *> *find(const char *base) { return stacks.access(base); }
+
+	item *add(item *it);
+	item *add(const char *base, int q);
+	int drop(item *it, int q, bool spawn);
+	int drop(const char *base, int q, bool spawn);
+	int count(const char *base);
+	int count(item *it);
+	float weight();
+	void compact(const char *base = NULL);
+};
+
+// Item operations on any entity: its inventory if it has one, or the item
+// itself if it is an item lying in the world; anything else holds nothing.
+static inline item *entadditem(rpgent *d, item *it)
+{
+	if(::inventory *inv = d->getinventory()) return inv->add(it);
+	if(d->type() == ENT_ITEM) return ((rpgitem *) d)->additem(it);
+	return NULL;
+}
+
+static inline int entitemcount(rpgent *d, const char *base)
+{
+	if(::inventory *inv = d->getinventory()) return inv->count(base);
+	if(d->type() == ENT_ITEM) return ((rpgitem *) d)->getitemcount(base);
+	return 0;
+}
+
+static inline float entweight(rpgent *d)
+{
+	if(::inventory *inv = d->getinventory()) return inv->weight();
+	if(d->type() == ENT_ITEM) return ((rpgitem *) d)->getweight();
+	return 0;
+}
 
 struct rpgobstacle : rpgent
 {
@@ -1394,7 +1438,7 @@ struct rpgobstacle : rpgent
 struct rpgcontainer : rpgent
 {
 	const char *mdl, *name;
-	hashtable<const char *, vector<item *> > inventory;
+	::inventory inventory;
 	vec colour;
 	int capacity;
 	::faction *faction;
@@ -1419,21 +1463,13 @@ struct rpgcontainer : rpgent
 	void die(rpgent *killer = NULL) {}
 	void hit(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul, int flags, vec dir);
 
-	///inventory
-	item *additem(item *it);
-	item *additem(const char *base, int q);
-	int drop(item *it, int q, bool spawn);
-	int drop(const char *base, int q, bool spawn);
-	int getitemcount(const char *base);
-	int getcount(item *it);
-	float getweight();
+	::inventory *getinventory() { return &inventory; }
 
-	rpgcontainer() : mdl(newstring(DEFAULTMODEL)), name(NULL), colour(1, 1, 1), capacity(200), faction(NULL), merchant(NULL), script(DEFAULTCONTSCR), lock(0), magelock(0), scale(1) {physent::type = ENT_INANIMATE;}
+	rpgcontainer() : mdl(newstring(DEFAULTMODEL)), name(NULL), inventory(this), colour(1, 1, 1), capacity(200), faction(NULL), merchant(NULL), script(DEFAULTCONTSCR), lock(0), magelock(0), scale(1) {physent::type = ENT_INANIMATE;}
 	~rpgcontainer()
 	{
 		delete[] name;
 		delete[] mdl;
-		enumerate(inventory, vector<item *>, stack, stack.deletecontents());
 	}
 };
 
@@ -1616,7 +1652,7 @@ struct rpgchar : rpgent
 	::merchant *merchant;
 
 	stats base;
-	hashtable<const char *, vector<item *> > inventory;
+	::inventory inventory;
 
 	float health, mana;
 	float scale;
@@ -1662,25 +1698,17 @@ struct rpgchar : rpgent
 	void revive(bool spawn = true);
 	void hit(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul, int flags, vec dir);
 
-	///inventory
-	item *additem(item *it);
-	item *additem(const char *base, int q);
-	int drop(item *it, int q, bool spawn);
-	int drop(const char *base, int q, bool spawn);
+	::inventory *getinventory() { return &inventory; }
 	int pickup(rpgitem *it);
-	int getitemcount(const char *base);
-	int getcount(item *it);
-	float getweight();
 
 	//character specific stuff
 	bool checkammo(equipment &eq, equipment *&quiver, bool remove = false);
 	void doattack(equipment *eleft, equipment *eright, equipment *quiver);
 	bool useitem(item *it, equipment *slot = NULL, int u = -1);
-	void compactinventory(const char *base = NULL);
 
 	void cleanup();
 
-	rpgchar() : name(NULL), mdl(newstring(DEFAULTMODEL)), portrait(NULL), colour(1, 1, 1), script(DEFAULTCHARSCR), faction(DEFAULTFACTION), merchant(NULL), base(stats(this)), scale(1), lastaction(0), lastai(0), lastpain(0), charge(0), primary(false), secondary(false), lastprimary(false), lastsecondary(false), attack(NULL), aiflags(0), target(NULL), forceanim(0)
+	rpgchar() : name(NULL), mdl(newstring(DEFAULTMODEL)), portrait(NULL), colour(1, 1, 1), script(DEFAULTCHARSCR), faction(DEFAULTFACTION), merchant(NULL), base(stats(this)), inventory(this, &equipped), scale(1), lastaction(0), lastai(0), lastpain(0), charge(0), primary(false), secondary(false), lastprimary(false), lastsecondary(false), attack(NULL), aiflags(0), target(NULL), forceanim(0)
 	{
 		health = base.getmaxhp();
 		mana = base.getmaxmp();
@@ -1691,7 +1719,6 @@ struct rpgchar : rpgent
 		delete[] name;
 		delete[] mdl;
 		delete[] portrait;
-		enumerate(inventory, vector<item *>, stack, stack.deletecontents());
 		directives.deletecontents();
 		equipped.deletecontents();
 	}
@@ -1776,7 +1803,7 @@ struct recipe
 
 		loopv(list)
 		{
-			if(d->getitemcount(list[i].base) < list[i].quantity)
+			if(d->inventory.count(list[i].base) < list[i].quantity)
 				return false;
 		}
 
@@ -1789,10 +1816,10 @@ struct recipe
 		if(flags & SINGLE) flags &= ~KNOWN;
 
 		loopv(ingredients)
-			d->drop(ingredients[i].base, ingredients[i].quantity * mul, false);
+			d->inventory.drop(ingredients[i].base, ingredients[i].quantity * mul, false);
 
 		loopv(products)
-			d->additem(products[i].base, products[i].quantity * mul);
+			d->inventory.add(products[i].base, products[i].quantity * mul);
 	}
 };
 template<typename T>

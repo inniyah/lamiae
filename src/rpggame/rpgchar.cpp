@@ -39,7 +39,7 @@ void use_weapon::apply(rpgchar *user) {} // does nothing, do it in the character
 ///base functions
 bool rpgchar::useitem(item *it, equipment *slot, int u)
 {
-	int count = getcount(it);
+	int count = inventory.count(it);
 	if(!it->charges || !count) return false;
 
 	bool shouldcompact = false;
@@ -53,7 +53,7 @@ bool rpgchar::useitem(item *it, equipment *slot, int u)
 			newit->quantity = 1;
 			newit->charges--;
 
-			item *add = additem(newit);
+			item *add = inventory.add(newit);
 			delete newit;
 			if(slot)
 			{
@@ -75,7 +75,7 @@ bool rpgchar::useitem(item *it, equipment *slot, int u)
 
 			item *newit = new item(); it->transfer(*newit);
 			newit->charges--;
-			it = slot->it = additem(newit);
+			it = slot->it = inventory.add(newit);
 			delete newit;
 
 		}
@@ -90,7 +90,7 @@ bool rpgchar::useitem(item *it, equipment *slot, int u)
 		it->getsignal("use", false, this, u);
 	}
 
-	if(shouldcompact) compactinventory(it->base);
+	if(shouldcompact) inventory.compact(it->base);
 
 	return true;
 }
@@ -138,7 +138,7 @@ bool rpgchar::checkammo(equipment &eq, equipment *&quiver, bool remove)
 		return false;
 	}
 
-	if(wep->cost > 0 && getcount(it) < wep->cost)
+	if(wep->cost > 0 && inventory.count(it) < wep->cost)
 	{
 		if(this == game::player1) game::hudline("You need more %s to attack again!", at->name);
 		else if (DEBUG_AI) DEBUGF("AI attack interrupted for %p, too little ammo", this);
@@ -147,9 +147,9 @@ bool rpgchar::checkammo(equipment &eq, equipment *&quiver, bool remove)
 
 	if(remove)
 	{
-		drop(it, wep->cost, false);
+		inventory.drop(it, wep->cost, false);
 		//this is the remove ammo pass - let it be known the quiver is no longer valid
-		if(getcount(it) == 0) return false;
+		if(inventory.count(it) == 0) return false;
 	}
 	return true;
 }
@@ -681,7 +681,7 @@ void rpgchar::equip(item *it, int u)
 		return;
 	}
 
-	vector<item *> &inv = inventory.access(it->base, vector<item *>());
+	vector<item *> &inv = inventory.stack(it->base);
 
 	if(inv.find(it) < 0 || it->quantity <= 0 || !it->uses.inrange(u))
 		return;
@@ -897,111 +897,15 @@ bool rpgchar::validate()
 	return true;
 }
 
-item *rpgchar::additem(item *it)
-{
-	vector<item *> &inv = inventory.access(it->base, vector<item *>());
-
-	loopv(inv)
-	{
-		if(inv[i]->compare(it))
-		{
-			inv[i]->quantity += it->quantity;
-			return inv[i];
-		}
-	}
-
-	item *newit = inv.add(new item());
-	it->transfer(*newit);
-	return newit;
-}
-
-item *rpgchar::additem(const char *base, int q)
-{
-	item it;
-	it.init(base);
-	it.quantity = q;
-
-	item *ret = NULL;
-	if(it.validate()) ret = additem(&it);
-
-	rpgscript::replacerefs(&it, ret);
-	return ret;
-}
-
-int rpgchar::drop(item *it, int q, bool spawn)
-{
-	vector<item *> &inv = inventory.access(it->base, vector<item *>());
-	int rem = 0;
-	if(inv.find(it) == -1) return 0;
-
-	rem = min(q, it->quantity);
-	it->quantity -= rem;
-
-	loopv(equipped)
-	{
-		if(rem >= q) break;
-		if(equipped[i]->it == it)
-		{
-			rem++;
-			rpgscript::removeminorrefs(equipped[i]);
-			delete equipped.remove(i--);
-		}
-	}
-
-	if(rem && spawn)
-	{
-		rpgitem *drop = new rpgitem();
-		it->transfer(*drop);
-		game::curmap->objs.add(drop);
-
-		drop->quantity = rem;
-		drop->o = vec(yaw * RAD, pitch * RAD).mul(radius * 2).add(o);
-		entinmap(drop);
-	}
-
-	return rem;
-}
-
-int rpgchar::drop(const char *base, int q, bool spawn)
-{
-	base = game::hashpool.find(base, NULL);
-	if(!base) return 0;
-
-	vector<item *> &inv = inventory.access(base, vector<item *>());
-	int rem = 0;
-
-	loopv(inv)
-		rem += min(q - rem, inv[i]->quantity);
-
-	loopv(equipped)
-	{
-		if(rem >= q) break;
-		if(equipped[i]->it->base == base)
-		{
-			equipped[i]->it->quantity++;
-			rem++;
-			rpgscript::removeminorrefs(equipped[i]);
-			delete equipped.remove(i--);
-		}
-	}
-
-	q = rem;
-
-	loopv(inv)
-		rem -= drop(inv[i], min(inv[i]->quantity, rem), spawn);
-
-	return q;
-}
-
 int rpgchar::pickup(rpgitem *it)
 {
 	int add = it->quantity;
 	if(it->weight)
-		add = clamp(add, 0.f, (base.getmaxcarry() * 2 - getweight()) / it->weight);
+		add = clamp(add, 0.f, (base.getmaxcarry() * 2 - inventory.weight()) / it->weight);
 
 	item *n = NULL;
 
-	vector<item *> &inv = inventory.access(it->base, vector<item *>());
+	vector<item *> &inv = inventory.stack(it->base);
 	loopv(inv) if(inv[i]->compare(it))
 	{
 		n = inv[i];
@@ -1019,94 +923,10 @@ int rpgchar::pickup(rpgitem *it)
 	n->quantity += add;
 
 // 	any point to this?
-// 	compactinventory(it->base);
+// 	inventory.compact(it->base);
 	return add;
 }
 
-int rpgchar::getitemcount(const char *base)
-{
-	base = game::hashpool.find(base, NULL);
-	if(!base) return 0;
-
-	vector<item *> &inv = inventory.access(base, vector<item *>());
-
-	int count = 0;
-	loopv(inv) count += inv[i]->quantity;
-	loopv(equipped) if(equipped[i]->it->base == base) count++;
-
-	return count;
-}
-
-int rpgchar::getcount(item *it)
-{
-	vector<item *> &inv = inventory.access(it->base, vector<item *>());
-
-	int count = 0;
-	if(inv.find(it) >= 0) count += it->quantity;
-	loopv(equipped) if(equipped[i]->it == it) count++;
-
-	return count;
-}
-
-float rpgchar::getweight()
-{
-	float ret = 0;
-
-	enumerate(inventory, vector<item *>, stack,
-		loopvj(stack) ret += stack[j]->quantity * stack[j]->weight;
-	)
-	loopv(equipped)
-		ret += equipped[i]->it->weight;
-
-	return ret;
-}
-
-void rpgchar::compactinventory(const char *base)
-{
-	if(!base)
-	{
-		enumerate(inventory, vector<item *>, itemstack,
-			if(itemstack.length()) compactinventory(itemstack[0]->base);
-		)
-
-		return;
-	}
-
-	vector<item *> &stack = *inventory.access(base);
-	loopvrev(stack)
-	{
-		if(stack[i]->nocompact) continue;
-
-		if(!getcount(stack[i]))
-		{
-			rpgscript::removeminorrefs(stack[i]);
-			delete stack.remove(i);
-			continue;
-		}
-
-		// merges an item higher in the stack into one that is lower
-		// this means that even if the nocompact flag is set, we can still safely merge it downwards
-		loopj(i)
-		{
-			if(stack[i]->compare(stack[j]))
-			{
-				if(DEBUG_ENT)
-					DEBUGF("Found duplicate item definition, merging %p into %p", stack[i], stack[j]);
-
-				rpgscript::replacerefs(stack[i], stack[j]);
-				item *it = stack.remove(i);
-				stack[j]->quantity += it->quantity;
-
-				loopv(equipped) if(equipped[i]->it == it)
-					equipped[i]->it = stack[j];
-
-				delete it;
-
-				break;
-			}
-		}
-	}
-}
 
 extern int fog;
 extern int waterfog;

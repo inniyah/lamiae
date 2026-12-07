@@ -115,13 +115,6 @@ int rpgitem::getitemcount(const char *base)
 	return this->base == base ? quantity : 0;
 }
 
-int rpgitem::getcount(item *it)
-{
-	if(it == this)
-		return quantity;
-	return 0;
-}
-
 float rpgitem::getweight()
 {
 	return quantity * weight;

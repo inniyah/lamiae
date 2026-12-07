@@ -230,11 +230,7 @@ void rpgent::getsignal(const char *sig, bool prop, rpgent *sender)
 
 	if(prop && HASINVENTORY(type()))
 	{
-		hashtable<const char *, vector<item *> > *inventory = NULL;
-		if(type() == ENT_CHAR) inventory = &((rpgchar *) this)->inventory;
-		else inventory = &((rpgcontainer *) this)->inventory;
-
-		enumerate(*inventory, vector<item *>, inv,
+		enumerate(getinventory()->stacks, vector<item *>, inv,
 			loopvj(inv)
 			{
 				if(inv[j]->quantity > 0)
@@ -569,11 +565,7 @@ namespace rpgscript
 			if(HASINVENTORY(ptr->type()))
 			{
 				//NOTE: T_EQUIP references are cleared on the temporaries clearing pass
-				hashtable<const char *, vector<item *> > *inventory = NULL;
-				if(ptr->type() == ENT_CHAR) inventory = &((rpgchar *) ptr)->inventory;
-				else inventory = &((rpgcontainer *) ptr)->inventory;
-
-				enumerate(*inventory, vector<item *>, stack,
+				enumerate(ptr->getinventory()->stacks, vector<item *>, stack,
 					loopvk(stack) removeminorrefs(stack[k]);
 				)
 			}
@@ -1499,11 +1491,7 @@ namespace rpgscript
 		reference *it = registertemp(ref, NULL);
 		it->immutable = true;
 
-		if(ent->getchar(entidx)) enumerate(ent->getchar(entidx)->inventory, vector<item *>, stack,
-			it->setref(&stack, true);
-			rpgexecute(body);
-		)
-		else enumerate(ent->getcontainer(entidx)->inventory, vector<item *>, stack,
+		enumerate(ent->getent(entidx)->getinventory()->stacks, vector<item *>, stack,
 			it->setref(&stack, true);
 			rpgexecute(body);
 		)
@@ -1520,10 +1508,7 @@ namespace rpgscript
 
 		base = queryhashpool(base);
 
-		if(src->getchar(srcidx))
-			invstack->setref(&src->getchar(srcidx)->inventory.access(base, vector<item *>()));
-		else
-			invstack->setref(&src->getcontainer(srcidx)->inventory.access(base, vector<item *>()));
+		invstack->setref(&src->getent(srcidx)->getinventory()->stack(base));
 	)
 
 	void r_setref_inv(const char *ref, const char *srcref, const char *base)
@@ -1535,11 +1520,7 @@ namespace rpgscript
 		if(!inv->canset()) return;
 
 		base = queryhashpool(base);
-		hashtable<const char *, vector<item *> > *inventory;
-		if(src->getchar(srcidx)) inventory = &src->getchar(srcidx)->inventory;
-		else inventory = &src->getcontainer(srcidx)->inventory;
-
-		vector<item *> &stack = inventory->access(base, vector<item *>());
+		vector<item *> &stack = src->getent(srcidx)->getinventory()->stack(base);
 		if(!stack.length())
 		{
 			stack.add(new item())->init(base);
@@ -1631,7 +1612,7 @@ namespace rpgscript
 		getreference(r_get_weight, ref, ent, ent->getchar(entidx) || ent->getcontainer(entidx) || ent->getinv(entidx) || ent->getequip(entidx), floatret(0))
 
 		if(ent->getent(entidx))
-			floatret(ent->getent(entidx)->getweight());
+			floatret(entweight(ent->getent(entidx)));
 		else if(ent->getequip(entidx))
 			floatret(ent->getinv(entidx)->weight);
 		else
@@ -1736,7 +1717,7 @@ namespace rpgscript
 
 		domultiref(r_additem, ent, ent->getchar(entidx) || ent->getcontainer(entidx),
 			if(DEBUG_SCRIPT) DEBUGF("added %i instances of item \"%s\" to reference %s:%i", *q, base, ent->name, entidx);
-			item *it = ent->getent(entidx)->additem(base, max(0, *q));
+			item *it = ent->getent(entidx)->getinventory()->add(base, max(0, *q));
 			doitemscript(it, ent->getchar(entidx), body);
 		)
 	)
@@ -1747,7 +1728,7 @@ namespace rpgscript
 		if(ent->getinv(entidx))
 			intret(ent->getinv(entidx)->quantity);
 		else
-			intret(ent->getent(entidx)->getitemcount(base));
+			intret(entitemcount(ent->getent(entidx), base));
 	)
 
 	ICOMMAND(r_drop, "ssi", (const char *ref, const char *itref, int *q),
@@ -1757,7 +1738,7 @@ namespace rpgscript
 		int dropped = 0;
 		domultiref(r_drop, it, it->getinv(itidx),
 			if(dropped >= *q) break;
-			dropped += ent->getent(entidx)->drop(it->getinv(itidx), max(0, *q - dropped), true);
+			dropped += ent->getent(entidx)->getinventory()->drop(it->getinv(itidx), max(0, *q - dropped), true);
 			if(DEBUG_SCRIPT) DEBUGF("dropping %i of reference %s:%i from reference \"%s\" - total %i dropped", *q, it->name, itidx, ref, dropped);
 		)
 		intret(dropped);
@@ -1770,7 +1751,7 @@ namespace rpgscript
 		int dropped = 0;
 		domultiref(r_drop, it, it->getinv(itidx),
 			if(dropped >= *q) break;
-			dropped += ent->getent(entidx)->drop(it->getinv(itidx), max(0, *q - dropped), false);
+			dropped += ent->getent(entidx)->getinventory()->drop(it->getinv(itidx), max(0, *q - dropped), false);
 			if(DEBUG_SCRIPT) DEBUGF("removing %i of reference %s:%i from reference \"%s\" - total %i removed", *q, it->name, itidx, ref, dropped);
 		)
 		intret(dropped);
@@ -1779,7 +1760,7 @@ namespace rpgscript
 	ICOMMAND(r_drop_generic, "ssi", (const char *ref, const char *base, int *q),
 		getreference(r_drop, ref, ent, ent->getchar(entidx) || ent->getcontainer(entidx), intret(0))
 
-		int dropped = ent->getent(entidx)->drop(base, *q, true);
+		int dropped = ent->getent(entidx)->getinventory()->drop(base, *q, true);
 		if(DEBUG_SCRIPT) DEBUGF("Dropping %i of item %s from %s:%i - dropped %i", *q, base, ent->name, entidx, dropped);
 		intret(dropped);
 	)
@@ -1787,7 +1768,7 @@ namespace rpgscript
 	ICOMMAND(r_remove_generic, "ssi", (const char *ref, const char *base, int *q),
 		getreference(r_remove, ref, ent, ent->getchar(entidx) || ent->getcontainer(entidx), intret(0))
 
-		int dropped = ent->getent(entidx)->drop(base, *q, false);
+		int dropped = ent->getent(entidx)->getinventory()->drop(base, *q, false);
 		if(DEBUG_SCRIPT) DEBUGF("Removing %i of item %s from %s:%i - removed %i", *q, base, ent->name, entidx, dropped);
 		intret(dropped);
 	)
@@ -1871,9 +1852,7 @@ namespace rpgscript
 			if(DEBUG_SCRIPT)
 				 DEBUGF("attempting to move %i units of item %s:%i (%p) to entity %s (%p) from %s (%p)", *q, it->name, itidx, it->getinv(itidx), toref, to->getent(toidx), fromref, from->getent(fromidx));
 
-			vector<item *> *stack = NULL;
-			if(from->getchar(fromidx)) stack = from->getchar(fromidx)->inventory.access(it->getinv(itidx)->base);
-			else stack = from->getcontainer(fromidx)->inventory.access(it->getinv(itidx)->base);
+			vector<item *> *stack = from->getent(fromidx)->getinventory()->find(it->getinv(itidx)->base);
 
 			if(stack->find(it->getinv(itidx)) == -1)
 			{
@@ -1883,7 +1862,7 @@ namespace rpgscript
 
 			int orig = it->getinv(itidx)->quantity;
 			it->getinv(itidx)->quantity = min(*q, it->getinv(itidx)->quantity);
-			to->getent(toidx)->additem(it->getinv(itidx));
+			entadditem(to->getent(toidx), it->getinv(itidx));
 			it->getinv(itidx)->quantity = max(orig - *q, 0);
 
 			if(DEBUG_SCRIPT)

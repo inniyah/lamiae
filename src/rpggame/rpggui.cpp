@@ -13,11 +13,7 @@ namespace rpggui
 		item *add(item *it, int q)
 		{
 // 			conoutf("attempting to add item %p", it);
-			vector<item *> *stack = NULL;
-			if(owner->type() == ENT_CHAR)
-				stack = &((rpgchar *) owner)->inventory.access(it->base, vector<item *>());
-			else
-				stack = &((rpgcontainer *) owner)->inventory.access(it->base, vector<item *>());
+			vector<item *> *stack = &owner->getinventory()->stack(it->base);
 
 			if(stack->find(it) == -1) return NULL;
 // 			conoutf("found item in owner inventory");
@@ -49,7 +45,7 @@ namespace rpggui
 			int amnt = it->quantity;
 
 			it->quantity = q;
-			owner->additem(it);
+			entadditem(owner, it);
 			it->quantity = amnt - q;
 		}
 
@@ -74,7 +70,7 @@ namespace rpggui
 		{
 			loopv(items)
 			{
-				t->additem(items[i]);
+				entadditem(t, items[i]);
 				rpgscript::removeminorrefs(items[i]);
 			}
 

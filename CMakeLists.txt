@@ -173,7 +173,7 @@ set(ENGINE_SOURCES
 set(RPG_SOURCES
     rpggame/rpg.cpp rpggame/rpgaction.cpp rpggame/rpgai.cpp rpggame/rpgcamera.cpp
     rpggame/rpgchar.cpp rpggame/rpgconfig.cpp rpggame/rpgcontainer.cpp
-    rpggame/rpgeffect.cpp rpggame/rpgentities.cpp rpggame/rpggui.cpp
+    rpggame/rpgeffect.cpp rpggame/rpgentities.cpp rpggame/rpginventory.cpp rpggame/rpggui.cpp
     rpggame/rpghud.cpp rpggame/rpgio.cpp rpggame/rpgitem.cpp rpggame/rpgobstacle.cpp
     rpggame/rpgplatform.cpp rpggame/rpgproj.cpp rpggame/rpgscript.cpp
     rpggame/rpgstats.cpp rpggame/rpgstatus.cpp rpggame/rpgstubs.cpp

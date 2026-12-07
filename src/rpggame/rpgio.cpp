@@ -539,7 +539,7 @@ namespace rpgio
 					CHECKEOF(*f, ent)
 					item *it = items.add(readitem(f));
 					if(abort) {delete it; return ent;}
-					loading->inventory.access(it->base, vector<item *>()).add(it);
+					loading->inventory.stack(it->base).add(it);
 				}
 
 				int equiplen = f->getlil<int>();
@@ -619,7 +619,7 @@ namespace rpgio
 					CHECKEOF(*f, ent)
 					item *it = readitem(f);
 					if(abort) { delete it; return ent; }
-					loading->inventory.access(it->base, vector<item *>()).add(it);
+					loading->inventory.stack(it->base).add(it);
 				}
 
 				break;
@@ -830,7 +830,7 @@ namespace rpgio
 				f->putlil(saving->lastaction - lastmillis);
 
 				vector<item *> items;
-				enumerate(saving->inventory, vector<item *>, stack,
+				enumerate(saving->inventory.stacks, vector<item *>, stack,
 					loopvj(stack) items.add(stack[j]);
 				)
 
@@ -885,7 +885,7 @@ namespace rpgio
 				f->putlil(saving->scale);
 
 				vector<item *> items;
-				enumerate(saving->inventory, vector<item *>, stack,
+				enumerate(saving->inventory.stacks, vector<item *>, stack,
 					loopvj(stack) items.add(stack[j]);
 				)
 
@@ -1101,7 +1101,7 @@ namespace rpgio
 
 			if(p->owner)
 			{
-				enumerate(p->owner->inventory, vector<item *>, stack,
+				enumerate(p->owner->inventory.stacks, vector<item *>, stack,
 					if(stack.inrange(wep))
 						p->item = equipment(stack[wep], use);
 					if(stack.inrange(ammo))
@@ -1276,7 +1276,7 @@ namespace rpgio
 
 			if(p->owner)
 			{
-				enumerate(p->owner->inventory, vector<item *>, stack,
+				enumerate(p->owner->inventory.stacks, vector<item *>, stack,
 					if(stack.find(p->item.it) >= 0)
 						wep = stack.find(p->item.it) + offset;
 					if(stack.find(p->ammo.it) >= 0)
@@ -1440,7 +1440,7 @@ namespace rpgio
 						int offset = -1;
 
 						{
-							vector <item *> *stack = game::player1->inventory.access(base);
+							vector <item *> *stack = game::player1->inventory.find(base);
 							if(stack) offset = stack->find(sav.ptr);
 						}
 						if(offset < 0) loopv(maps)
@@ -1449,9 +1449,9 @@ namespace rpgio
 							{
 								vector<item *> *stack = NULL;
 								if(maps[i]->objs[j]->type() == ENT_CHAR)
-									stack = ((rpgchar *) maps[i]->objs[j])->inventory.access(base);
+									stack = ((rpgchar *) maps[i]->objs[j])->inventory.find(base);
 								else if(maps[i]->objs[j]->type() == ENT_CONTAINER)
-									stack = ((rpgcontainer *) maps[i]->objs[j])->inventory.access(base);
+									stack = ((rpgcontainer *) maps[i]->objs[j])->inventory.find(base);
 
 								if(stack) offset = stack->find(sav.ptr);
 								if(offset >= 0) { ent = j; break; }
@@ -1569,13 +1569,13 @@ namespace rpgio
 						vector <item *> *stack = NULL;
 
 						if(map == -1 && ent == -1)
-							stack = game::player1->inventory.access(base);
+							stack = game::player1->inventory.find(base);
 						else if (maps.inrange(map) && maps[map]->objs.inrange(ent))
 						{
 							if(maps[map]->objs[ent]->type() == ENT_CHAR)
-								stack = ((rpgchar *) maps[map]->objs[ent])->inventory.access(base);
+								stack = ((rpgchar *) maps[map]->objs[ent])->inventory.find(base);
 							else if(maps[map]->objs[ent]->type() == ENT_CONTAINER)
-								stack = ((rpgcontainer *) maps[map]->objs[ent])->inventory.access(base);
+								stack = ((rpgcontainer *) maps[map]->objs[ent])->inventory.find(base);
 						}
 
 						if(stack && stack->inrange(offset))
@@ -1877,7 +1877,7 @@ namespace rpgio
 		#undef READ
 
 		if(!abort) loopv(characters)
-			characters[i]->compactinventory(NULL);
+			characters[i]->inventory.compact(NULL);
 
 	cleanup:
 		delete f;

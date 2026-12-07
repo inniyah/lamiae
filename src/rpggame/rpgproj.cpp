@@ -258,7 +258,7 @@ bool projectile::update()
 				int prev = it->quantity;
 				it->quantity = retain;
 
-				if(pflags & P_PERSIST || !victims.length() || !victims[0]->additem(it))
+				if(pflags & P_PERSIST || !victims.length() || !entadditem(victims[0], it))
 				{
 					rpgitem *rit = new rpgitem();
 					game::curmap->objs.add(rit);

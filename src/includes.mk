@@ -130,6 +130,7 @@ RPGCLIENT_OBJS = \
 	rpggame/rpgcontainer.o \
 	rpggame/rpgeffect.o \
 	rpggame/rpgentities.o \
+	rpggame/rpginventory.o \
 	rpggame/rpggui.o \
 	rpggame/rpghud.o \
 	rpggame/rpgio.o \
@@ -465,6 +466,10 @@ rpggame/rpghud.o: shared/igame.h
 rpggame/rpgio.o: rpggame/rpggame.h shared/cube.h shared/tools.h shared/geom.h
 rpggame/rpgio.o: shared/ents.h shared/command.h shared/glexts.h
 rpggame/rpgio.o: shared/glemu.h shared/iengine.h shared/igame.h
+rpggame/rpginventory.o: rpggame/rpggame.h shared/cube.h shared/tools.h
+rpggame/rpginventory.o: shared/geom.h shared/ents.h shared/command.h
+rpggame/rpginventory.o: shared/glexts.h shared/glemu.h shared/iengine.h
+rpggame/rpginventory.o: shared/igame.h
 rpggame/rpgitem.o: rpggame/rpggame.h shared/cube.h shared/tools.h
 rpggame/rpgitem.o: shared/geom.h shared/ents.h shared/command.h
 rpggame/rpgitem.o: shared/glexts.h shared/glemu.h shared/iengine.h
