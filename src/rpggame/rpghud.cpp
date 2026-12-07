@@ -44,6 +44,7 @@ namespace game
 			color = vec(.5, 1, .5);
 			return 1;
 		}
+		if(view::camprofile) return 2; // nothing to aim at from a follow camera
 		return 0;
 	}
 

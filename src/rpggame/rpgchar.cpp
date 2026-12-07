@@ -537,8 +537,10 @@ void rpgchar::update()
 		move = strafe = jumping = 0;
 	}
 
+	view::premove(this);
 	crouchplayer(this, this == game::player1 ? 10 : 2, true);
 	moveplayer(this, this == game::player1 ? 10 : 2, true);
+	view::postmove(this);
 	entities::touchents(this);
 
 	if(lastmillis >= lastaction)

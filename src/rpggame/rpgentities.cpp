@@ -378,6 +378,7 @@ namespace entities
 				d->o = ents[i]->o; entinmap(d, true);
 				d->vel = vec(0, 0, 0);
 				updatedynentcache(d);
+				if(d == game::player1) view::reset();
 				return;
 			}
 		}

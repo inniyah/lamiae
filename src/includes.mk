@@ -145,6 +145,7 @@ RPGCLIENT_OBJS = \
 	rpggame/rpgreserved.o \
 	rpggame/rpgtest.o \
 	rpggame/rpgtrigger.o \
+	rpggame/rpgview.o \
 	rpggame/waypoint.o
 
 CLIENT_PCH = \
@@ -512,6 +513,10 @@ rpggame/rpgtrigger.o: rpggame/rpggame.h shared/cube.h shared/tools.h
 rpggame/rpgtrigger.o: shared/geom.h shared/ents.h shared/command.h
 rpggame/rpgtrigger.o: shared/glexts.h shared/glemu.h shared/iengine.h
 rpggame/rpgtrigger.o: shared/igame.h
+rpggame/rpgview.o: rpggame/rpggame.h shared/cube.h shared/tools.h
+rpggame/rpgview.o: shared/geom.h shared/ents.h shared/command.h
+rpggame/rpgview.o: shared/glexts.h shared/glemu.h shared/iengine.h
+rpggame/rpgview.o: shared/igame.h
 rpggame/waypoint.o: rpggame/rpggame.h shared/cube.h shared/tools.h
 rpggame/waypoint.o: shared/geom.h shared/ents.h shared/command.h
 rpggame/waypoint.o: shared/glexts.h shared/glemu.h shared/iengine.h

@@ -976,7 +976,7 @@ namespace game
 
 			return true;
 		}
-		return false;
+		return view::recomputecamera(camera1, tempcamera, detachedcamera);
 	}
 }
 

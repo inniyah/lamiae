@@ -344,6 +344,17 @@ namespace camera
 	extern physent camera;
 }
 
+namespace view
+{
+	extern int camprofile;
+	extern void reset();
+	extern void defaults();
+	extern bool mousemove(int &dx, int &dy, float &cursens);
+	extern bool recomputecamera(physent *&camera1, physent &tempcamera, bool &detachedcamera);
+	extern void premove(rpgent *d);
+	extern void postmove(rpgent *d);
+}
+
 namespace rpggui
 {
 	bool open();

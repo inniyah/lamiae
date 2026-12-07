@@ -305,6 +305,7 @@
 		<Unit filename="../rpggame/rpgstubs.cpp" />
 		<Unit filename="../rpggame/rpgtest.cpp" />
 		<Unit filename="../rpggame/rpgtrigger.cpp" />
+		<Unit filename="../rpggame/rpgview.cpp" />
 		<Unit filename="../rpggame/waypoint.cpp" />
 		<Unit filename="../shared/command.h" />
 		<Unit filename="../shared/crypto.cpp" />

@@ -204,6 +204,7 @@ namespace game
 		colcache.setsize(0);
 		mergecache.setsize(0);
 		camera::cleanup(true);
+		view::defaults();
 		DELETEA(cpmap); cpnum = -1;
 		extern void clearhuds();
 		clearhuds();
@@ -525,6 +526,7 @@ namespace game
 	void spawnplayer(rpgent *d)
 	{
 		findplayerspawn(d, -1);
+		if(d == player1) view::reset();
 	}
 
 	void respawn()
@@ -601,6 +603,7 @@ namespace game
 		entities::genentlist();
 		ai::clearwaypoints();
 		camera::cleanup(false);
+		view::reset();
 		firstupdate = true;
 		if(!name)
 			return;
@@ -943,7 +946,7 @@ namespace game
 		if(camera::cutscene)
 			return true; //disable mouse input
 
-		return false;
+		return view::mousemove(dx, dy, cursens);
 	}
 
 	//we can't actually do anything to prevent newmap invocations.
