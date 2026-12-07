@@ -1090,7 +1090,9 @@ void renderblendbrush()
     renderblendbrush(brush->tex, x1, y1, x2 - x1, y2 - y1);
 }
 
-bool loadblendmap(stream *f, uchar &type, BlendMapNode &node)
+// size is the node's size in blend map units: like fillblendmap() creates them, branches only
+// cover more than BM_IMAGE_SIZE and images exactly that, which is what the code reading them assumes
+bool loadblendmap(stream *f, uchar &type, BlendMapNode &node, int size)
 {
     type = f->getchar();
     switch(type)
@@ -1098,36 +1100,40 @@ bool loadblendmap(stream *f, uchar &type, BlendMapNode &node)
         case BM_SOLID:
         {
             int val = f->getchar();
-            if(val<0 || val>0xFF) return false;
+            if(val<0 || val>0xFF) { node.solid = &bmsolids[0xFF]; return false; }
             node.solid = &bmsolids[val];
             break;
         }
 
         case BM_IMAGE:
+            if(size != BM_IMAGE_SIZE) break;
             node.image = new BlendMapImage;
             if(f->read(node.image->data, sizeof(node.image->data)) != sizeof(node.image->data))
                 return false;
-            break;
+            return true;
 
         case BM_BRANCH:
+            if(size <= BM_IMAGE_SIZE) break;
             node.branch = new BlendMapBranch;
             loopi(4) { node.branch->type[i] = BM_SOLID; node.branch->children[i].solid = &bmsolids[0xFF]; }
-            loopi(4) if(!loadblendmap(f, node.branch->type[i], node.branch->children[i]))
+            loopi(4) if(!loadblendmap(f, node.branch->type[i], node.branch->children[i], size/2))
                 return false;
-            break;
-
-        default:
-            type = BM_SOLID;
-            node.solid = &bmsolids[0xFF];
-            return false;
+            return true;
     }
-    return true;
+    if(type == BM_SOLID) return true;
+    // unknown type, or a node at the wrong level (e.g. the map's size doesn't match its blend map)
+    type = BM_SOLID;
+    node.solid = &bmsolids[0xFF];
+    return false;
 }
 
 bool loadblendmap(stream *f, int info)
 {
     resetblendmap();
-    return loadblendmap(f, blendmap.type, blendmap);
+    if(loadblendmap(f, blendmap.type, blendmap, worldsize>>BM_SCALE)) return true;
+    conoutf(CON_WARN, "warning: invalid blend map, ignoring it");
+    resetblendmap();
+    return false;
 }
 
 void saveblendmap(stream *f, uchar type, BlendMapNode &node)
