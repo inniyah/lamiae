@@ -83,14 +83,27 @@ def children(f, x, y, z, s):
     for i in range(8):
         cube(f, x + (i & 1) * s, y + ((i >> 1) & 1) * s, z + ((i >> 2) & 1) * s, s)
 
-PLAYERSTART, CRITTER, ITEM = 3, 18, 19   # entity types (src/rpggame/rpggame.h)
+PLAYERSTART, CHECKPOINT, CRITTER, ITEM = 3, 11, 18, 19   # entity types (src/rpggame/rpggame.h)
 MAPGAMEVERSION = 2                       # entity names are stored after each entity
+
+# lighting, stored in the map as world variables: (name, int or float)
+VARS = [
+    ('atmo', 1),
+    ('skylight', 0x505868),
+    ('sunlight', 0xE0D0A0),
+    ('sunlightpitch', 40.0),
+    ('sunlightyaw', 300.0),
+]
 
 def main(out):
     ents = [
         # x, y, z, attrs, type, name of the definition in the game package
         (96.0, 512.0, 128.0, (270, 0), PLAYERSTART, ''),
         (128.0, 512.0, 128.0, (0, 0), CRITTER, 'guide'),
+        # checkpoints: yaw, tag, radius; touching one makes it the place to come back to
+        (100.0, 512.0, 140.0, (270, 1, 16), CHECKPOINT, ''),
+        (400.0, 512.0, 140.0, (270, 2, 16), CHECKPOINT, ''),
+        (704.0, 512.0, 140.0, (270, 3, 16), CHECKPOINT, ''),
         (312.0, 512.0, 176.0, (0, 1), ITEM, 'coin'),
         (392.0, 512.0, 192.0, (0, 1), ITEM, 'coin'),
         (456.0, 512.0, 224.0, (0, 1), ITEM, 'coin'),
@@ -99,7 +112,11 @@ def main(out):
     ]
     with gzip.open(out, 'wb') as f:
         f.write(b'TMAP')
-        f.write(struct.pack('<8i', 1, 4 * 9, WS, len(ents), 0, 0, 0, 0))
+        f.write(struct.pack('<8i', 1, 4 * 9, WS, len(ents), 0, 0, len(VARS), 0))
+        for name, value in VARS:
+            kind = 1 if isinstance(value, float) else 0   # ID_FVAR or ID_VAR
+            f.write(bytes([kind]) + struct.pack('<H', len(name)) + name.encode())
+            f.write(struct.pack('<f' if kind else '<i', value))
         gametype = b'rpg'
         f.write(bytes([len(gametype)]) + gametype + b'\0')
         f.write(struct.pack('<HH', 64, 1))     # bytes of name per entity, game extras size
