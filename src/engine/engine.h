@@ -663,6 +663,10 @@ extern bool pointinsel(const selinfo &sel, const vec &o);
 extern int getattrnum(int type);
 
 extern void resetmap();
+
+// worldio
+extern void watchmapfile();
+extern void checkmapwatch();
 extern void startmap(const char *name);
 
 // rendermodel

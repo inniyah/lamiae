@@ -2,6 +2,8 @@
 
 #include "engine.h"
 
+#include <sys/stat.h>
+
 void cutogz(char *s)
 {
     char *ogzp = strstr(s, ".ogz");
@@ -984,6 +986,7 @@ bool save_world(const char *mname, bool nolms, bool octa)
     delete f;
     conoutf("wrote map file %s", ogzname);
     writemapcfg();
+    watchmapfile(); // our own save is not a change to reload
     return true;
 }
 
@@ -1464,7 +1467,77 @@ bool load_world(const char *mname, const char *cname)
     }
 
     delete f;
+    if(loaded) watchmapfile();
     return loaded;
+}
+
+// Watching the map file: with mapwatch 1, when the file of the current map
+// changes on disk (written by an outside tool, such as tools/lamiaemap.py),
+// the map is loaded again, keeping where the player stands and looks and
+// whether editing. reloadmap does the same once, by hand. The game forgets
+// what it knew about the map first, so its entities spawn afresh.
+
+VAR(mapwatch, 0, 0, 1);
+
+static string watchedfile = "";
+static long long watchedstamp = -1, pendingstamp = -1;
+static int lastwatchcheck = 0;
+
+static long long filestamp(const char *name)
+{
+    struct stat st;
+    if(stat(findfile(name, "rb"), &st)) return -1;
+#ifdef __linux__
+    long long t = (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+#else
+    long long t = (long long)st.st_mtime * 1000000000LL;
+#endif
+    return t ^ ((long long)st.st_size << 20);
+}
+
+void watchmapfile()
+{
+    copystring(watchedfile, ogzname);
+    watchedstamp = filestamp(watchedfile);
+    pendingstamp = -1;
+}
+
+void reloadmap()
+{
+    string name;
+    copystring(name, game::getclientmap());
+    if(!name[0]) { conoutf(CON_ERROR, "no map to reload"); return; }
+
+    vec o = player->o;
+    float yaw = player->yaw, pitch = player->pitch;
+    bool editing = editmode;
+
+    game::forgetmap();
+    if(!load_world(name)) return;
+
+    player->o = o;
+    player->yaw = yaw;
+    player->pitch = pitch;
+    player->vel = player->falling = vec(0, 0, 0);
+    if(editing && !editmode) toggleedit();
+    conoutf("reloaded map %s", name);
+}
+COMMAND(reloadmap, "");
+
+void checkmapwatch()
+{
+    if(!mapwatch || !watchedfile[0] || totalmillis - lastwatchcheck < 250) return;
+    lastwatchcheck = totalmillis;
+
+    long long stamp = filestamp(watchedfile);
+    if(stamp < 0 || stamp == watchedstamp) { pendingstamp = -1; return; }
+    // reload only once the file has stopped changing, so a tool still
+    // writing it is not caught halfway
+    if(stamp != pendingstamp) { pendingstamp = stamp; return; }
+
+    reloadmap();
+    watchedstamp = stamp; // even if loading failed: wait for the next change
+    pendingstamp = -1;
 }
 
 void savecurrentmap() { save_world(game::getclientmap()); }

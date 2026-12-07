@@ -1169,6 +1169,7 @@ int main(int argc, char **argv)
         }
 
         UI::update();
+        checkmapwatch();
         checksleep(lastmillis);
         serverslice(false, 0);
 

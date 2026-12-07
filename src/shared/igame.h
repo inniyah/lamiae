@@ -69,6 +69,7 @@ namespace game
     extern void suicide(physent *d);
     extern void newmap(int size);
     extern void startmap(const char *name);
+    extern void forgetmap(); // the current map is about to load again: drop what the game knew of it
     extern void preload();
     extern float abovegameplayhud(int w, int h);
     extern void gameplayhud(int w, int h);

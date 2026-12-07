@@ -620,6 +620,12 @@ namespace game
 
 	bool firstupdate = false;
 
+	static bool forgetcurrent = false;
+
+	// reloadmap: the next startmap starts the current map afresh, as if
+	// it were volatile, so that entities added to the file appear
+	void forgetmap() { forgetcurrent = true; }
+
 	void startmap(const char *name)
 	{
 		entities::genentlist();
@@ -639,7 +645,7 @@ namespace game
 			if(DEBUG_WORLD)
 				DEBUGF("removing player from curmap vector");
 			curmap->objs.removeobj(player1);
-			if(curmap->flags & mapinfo::F_VOLATILE)
+			if(curmap->flags & mapinfo::F_VOLATILE || forgetcurrent)
 			{
 				if(DEBUG_WORLD)
 					DEBUGF("curmap volatile, clearing before map  change");
@@ -648,6 +654,7 @@ namespace game
 			}
 		}
 
+		forgetcurrent = false;
 		mapinfo *lastmap = curmap;
 		curmap = accessmap(name);
 		rpgscript::changemap();
