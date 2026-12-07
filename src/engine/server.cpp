@@ -954,6 +954,11 @@ static char *parsecommandline(const char *src, vector<char *> &args)
 }
 
 
+#ifndef STANDALONE
+#define SDL_MAIN_HANDLED // we provide WinMain ourselves
+#include <SDL3/SDL_main.h>
+#endif
+
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR szCmdLine, int sw)
 {
     vector<char *> args;
@@ -964,8 +969,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR szCmdLine, int sw)
     int status = standalonemain(args.length()-1, args.getbuf());
     #define main standalonemain
 #else
+    // SDL3 doesn't rename main() to SDL_main(): main.cpp names it lamiaemain() on Windows
+    extern int lamiaemain(int argc, char **argv);
     SDL_SetMainReady();
-    int status = SDL_main(args.length()-1, args.getbuf());
+    int status = lamiaemain(args.length()-1, args.getbuf());
 #endif
     delete[] buf;
     exit(status);

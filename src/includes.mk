@@ -14,8 +14,8 @@ endif
 MV=mv
 
 INCLUDES= -Ishared -Iengine -Ienet/include
-CLIENT_INCLUDES= $(INCLUDES) -I/usr/X11R6/include `sdl2-config --cflags`
-CLIENT_LIBS= -L/usr/X11R6/lib `sdl2-config --libs` -lSDL2_image -lSDL2_mixer -lz -lGL -lX11
+CLIENT_INCLUDES= $(INCLUDES) `pkg-config --cflags sdl3 sdl3-image sdl3-mixer`
+CLIENT_LIBS= `pkg-config --libs sdl3 sdl3-image sdl3-mixer` -lz -lGL
 
 
 PLATFORM= $(shell uname -s)

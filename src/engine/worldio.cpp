@@ -1353,7 +1353,7 @@ bool read_lamiaeworld(stream *f, mapheader &hdr)
 
 bool load_world(const char *mname, const char *cname)
 {
-    int loadingstart = SDL_GetTicks();
+    int loadingstart = int(SDL_GetTicks());
     bool loaded = false;
     setmapfilenames(mname);
 
@@ -1402,7 +1402,7 @@ bool load_world(const char *mname, const char *cname)
     {
         mapcrc = f->getcrc();
 
-        conoutf("read map %s (%.1f seconds)", ogzname, (SDL_GetTicks()-loadingstart)/1000.0f);
+        conoutf("read map %s (%.1f seconds)", ogzname, (int(SDL_GetTicks())-loadingstart)/1000.0f);
 
         UI::clearmainmenu();
 

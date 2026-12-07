@@ -393,7 +393,7 @@ struct editor
     void movementmark()
     {
         scrollonscreen();
-        if(SDL_GetModState() & KMOD_SHIFT)
+        if(SDL_GetModState() & SDL_KMOD_SHIFT)
         {
             if(!region()) mark(true);
         }
@@ -417,9 +417,9 @@ struct editor
     void key(int code)
     {
         #ifdef __APPLE__
-            #define MOD_KEYS (KMOD_LGUI|KMOD_RGUI)
+            #define MOD_KEYS (SDL_KMOD_LGUI|SDL_KMOD_RGUI)
         #else
-            #define MOD_KEYS (KMOD_LCTRL|KMOD_RCTRL)
+            #define MOD_KEYS (SDL_KMOD_LCTRL|SDL_KMOD_RCTRL)
         #endif
 
         switch(code)
@@ -560,7 +560,7 @@ struct editor
                 {
                     for(int i = sy; i <= ey; i++)
                     {
-                        if(SDL_GetModState() & KMOD_SHIFT)
+                        if(SDL_GetModState() & SDL_KMOD_SHIFT)
                         {
                             int rem = 0;
                             loopj(min(4, lines[i].len))
@@ -586,7 +586,7 @@ struct editor
                         }
                     }
                 }
-                else if(SDL_GetModState() & KMOD_SHIFT)
+                else if(SDL_GetModState() & SDL_KMOD_SHIFT)
                 {
                     if(cx > 0)
                     {
@@ -610,13 +610,13 @@ struct editor
                 scrollonscreen();
                 break;
             }
-            case SDLK_a:
+            case SDLK_A:
                 if(! (SDL_GetModState() & MOD_KEYS)) break;
                 selectall();
                 scrollonscreen();
                 break;
 
-            case SDLK_x:
+            case SDLK_X:
             {
                 if(! (SDL_GetModState() & MOD_KEYS) || !region()) break;
                 copyselection();
@@ -624,14 +624,14 @@ struct editor
                 scrollonscreen();
                 break;
             }
-            case SDLK_c:
+            case SDLK_C:
             {
                 if(! (SDL_GetModState() & MOD_KEYS) || !region()) break;
                 copyselection();
                 scrollonscreen();
                 break;
             }
-            case SDLK_v:
+            case SDLK_V:
             {
                 if(! (SDL_GetModState() & MOD_KEYS)) break;
                 pasteinto();

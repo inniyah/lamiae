@@ -247,7 +247,7 @@ PFNGLTEXSTORAGE2DPROC glTexStorage2D_ = NULL;
 
 void *getprocaddress(const char *name)
 {
-    return SDL_GL_GetProcAddress(name);
+    return reinterpret_cast<void *>(SDL_GL_GetProcAddress(name)); // SDL3 returns a function pointer
 }
 
 VAR(glerr, 0, 0, 1);
@@ -1811,6 +1811,48 @@ static void cleanupscreenquad()
     if(screenquadvbo) { glDeleteBuffers_(1, &screenquadvbo); screenquadvbo = 0; }
 }
 
+// display gamma (see swapbuffers): copy the finished frame and redraw it as out = in^(1/gamma),
+// the same curve as SDL2's brightness ramp
+static GLuint gammatex = 0;
+static int gammaw = 0, gammah = 0;
+
+void applydisplaygamma(float gamma)
+{
+    static Shader *gammashader = NULL;
+    if(!gammashader) gammashader = lookupshaderbyname("displaygamma");
+    if(!gammashader || gamma <= 0) return;
+
+    glBindFramebuffer_(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, screenw, screenh);
+    if(!gammatex) glGenTextures(1, &gammatex);
+    if(gammaw != screenw || gammah != screenh)
+    {
+        gammaw = screenw;
+        gammah = screenh;
+        createtexture(gammatex, gammaw, gammah, NULL, 3, 0, GL_RGB, GL_TEXTURE_RECTANGLE);
+    }
+    glActiveTexture_(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_RECTANGLE, gammatex);
+    glCopyTexSubImage2D(GL_TEXTURE_RECTANGLE, 0, 0, 0, 0, 0, gammaw, gammah);
+
+    GLboolean blend = glIsEnabled(GL_BLEND), scissor = glIsEnabled(GL_SCISSOR_TEST), depth = glIsEnabled(GL_DEPTH_TEST);
+    if(blend) glDisable(GL_BLEND);
+    if(scissor) glDisable(GL_SCISSOR_TEST);
+    if(depth) glDisable(GL_DEPTH_TEST);
+    gammashader->set();
+    LOCALPARAMF(displaygamma, 1.0f/gamma);
+    screenquad(gammaw, gammah);
+    if(blend) glEnable(GL_BLEND);
+    if(scissor) glEnable(GL_SCISSOR_TEST);
+    if(depth) glEnable(GL_DEPTH_TEST);
+}
+
+void cleanupdisplaygamma()
+{
+    if(gammatex) { glDeleteTextures(1, &gammatex); gammatex = 0; }
+    gammaw = gammah = 0;
+}
+
 void screenquad()
 {
     setupscreenquad();
@@ -2876,6 +2918,7 @@ void cleanupgl()
     clearminimap();
     cleanuptimers();
     cleanupscreenquad();
+    cleanupdisplaygamma();
     gle::cleanup();
 }
 

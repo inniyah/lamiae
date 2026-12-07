@@ -570,7 +570,7 @@ void previewblends(const ivec &bo, const ivec &bs)
 
 extern int filltjoints;
 
-static Uint32 calclighttimer(Uint32 interval, void *param)
+static Uint32 SDLCALL calclighttimer(void *param, SDL_TimerID timer, Uint32 interval)
 {
     check_calclight_progress = true;
     return interval;
@@ -586,11 +586,11 @@ void calclight()
     calclight_canceled = false;
     check_calclight_progress = false;
     SDL_TimerID timer = SDL_AddTimer(250, calclighttimer, NULL);
-    Uint32 start = SDL_GetTicks();
+    Uint32 start = Uint32(SDL_GetTicks());
     calcnormals(filltjoints > 0);
     calcsurfaces(worldroot, ivec(0, 0, 0), worldsize >> 1);
     clearnormals();
-    Uint32 end = SDL_GetTicks();
+    Uint32 end = Uint32(SDL_GetTicks());
     if(timer) SDL_RemoveTimer(timer);
     renderbackground("lighting done...");
     allchanged();

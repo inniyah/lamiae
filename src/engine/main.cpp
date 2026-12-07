@@ -1,10 +1,6 @@
 // main.cpp: initialisation & main loop
 #include "engine.h"
 
-#ifdef SDL_VIDEO_DRIVER_X11
-#include "SDL_syswm.h"
-#endif
-
 SVARO(version, "0.2.0");
 SVAR(logo, "<premul>media/interface/lamiae");
 
@@ -14,9 +10,12 @@ void cleanup()
 {
     recorder::stop();
     cleanupserver();
-    SDL_ShowCursor(SDL_TRUE);
-    SDL_SetRelativeMouseMode(SDL_FALSE);
-    if(screen) SDL_SetWindowGrab(screen, SDL_FALSE);
+    SDL_ShowCursor();
+    if(screen)
+    {
+        SDL_SetWindowRelativeMouseMode(screen, false);
+        SDL_SetWindowMouseGrab(screen, false);
+    }
     cleargamma();
     freeocta(worldroot);
     extern void clear_command(); clear_command();
@@ -25,7 +24,7 @@ void cleanup()
     extern void clear_sound();   clear_sound();
     closelogfile();
     #ifdef __APPLE__
-        if(screen) SDL_SetWindowFullscreen(screen, 0);
+        if(screen) SDL_SetWindowFullscreen(screen, false);
     #endif
     SDL_Quit();
 }
@@ -58,12 +57,15 @@ void fatal(const char *s, ...)    // failure exit
         {
             if(SDL_WasInit(SDL_INIT_VIDEO))
             {
-                SDL_ShowCursor(SDL_TRUE);
-                SDL_SetRelativeMouseMode(SDL_FALSE);
-                if(screen) SDL_SetWindowGrab(screen, SDL_FALSE);
+                SDL_ShowCursor();
+                if(screen)
+                {
+                    SDL_SetWindowRelativeMouseMode(screen, false);
+                    SDL_SetWindowMouseGrab(screen, false);
+                }
                 cleargamma();
                 #ifdef __APPLE__
-                    if(screen) SDL_SetWindowFullscreen(screen, 0);
+                    if(screen) SDL_SetWindowFullscreen(screen, false);
                 #endif
             }
             SDL_Quit();
@@ -236,7 +238,7 @@ void renderprogress(float bar, const char *text,bool background)
     if(fps)
     {
         static int lastprogress = 0;
-        int ticks = SDL_GetTicks(), diff = ticks - lastprogress;
+        int ticks = int(SDL_GetTicks()), diff = ticks - lastprogress;
         if(bar > 0 && diff >= 0 && diff < (1000 + fps-1)/fps) return;
         lastprogress = ticks;
     }
@@ -270,7 +272,7 @@ VARNP(relativemouse, userelativemouse, 0, 1, 1);
 
 bool shouldgrab = false, grabinput = false, minimized = false, canrelativemouse = true, relativemouse = false;
 int keyrepeatmask = 0, textinputmask = 0;
-Uint32 textinputtime = 0;
+Uint64 textinputtime = 0;
 VAR(textinputfilter, 0, 5, 1000);
 
 void keyrepeat(bool on, int mask)
@@ -285,7 +287,7 @@ void textinput(bool on, int mask)
     {
         if(!textinputmask)
         {
-            SDL_StartTextInput();
+            SDL_StartTextInput(screen);
             textinputtime = SDL_GetTicks();
         }
         textinputmask |= mask;
@@ -293,32 +295,25 @@ void textinput(bool on, int mask)
     else if(textinputmask)
     {
         textinputmask &= ~mask;
-        if(!textinputmask) SDL_StopTextInput();
+        if(!textinputmask) SDL_StopTextInput(screen);
     }
 }
 
-#ifdef SDL_VIDEO_DRIVER_X11
-VAR(sdl_xgrab_bug, 0, 0, 1);
-#endif
-
 void inputgrab(bool on, bool delay = false)
 {
-#ifdef SDL_VIDEO_DRIVER_X11
-    bool wasrelativemouse = relativemouse;
-#endif
     if(on)
     {
-        SDL_ShowCursor(SDL_FALSE);
+        SDL_HideCursor();
         if(canrelativemouse && userelativemouse)
         {
-            if(SDL_SetRelativeMouseMode(SDL_TRUE) >= 0)
+            if(SDL_SetWindowRelativeMouseMode(screen, true))
             {
-                SDL_SetWindowGrab(screen, SDL_TRUE);
+                SDL_SetWindowMouseGrab(screen, true);
                 relativemouse = true;
             }
             else
             {
-                SDL_SetWindowGrab(screen, SDL_FALSE);
+                SDL_SetWindowMouseGrab(screen, false);
                 canrelativemouse = false;
                 relativemouse = false;
             }
@@ -326,33 +321,15 @@ void inputgrab(bool on, bool delay = false)
     }
     else
     {
-        SDL_ShowCursor(SDL_TRUE);
+        SDL_ShowCursor();
         if(relativemouse)
         {
-            SDL_SetWindowGrab(screen, SDL_FALSE);
-            SDL_SetRelativeMouseMode(SDL_FALSE);
+            SDL_SetWindowMouseGrab(screen, false);
+            SDL_SetWindowRelativeMouseMode(screen, false);
             relativemouse = false;
         }
     }
     shouldgrab = delay;
-
-#ifdef SDL_VIDEO_DRIVER_X11
-    if((relativemouse || wasrelativemouse) && sdl_xgrab_bug)
-    {
-        // Workaround for buggy SDL X11 pointer grabbing
-        union { SDL_SysWMinfo info; uchar buf[sizeof(SDL_SysWMinfo) + 128]; };
-        SDL_GetVersion(&info.version);
-        if(SDL_GetWindowWMInfo(screen, &info) && info.subsystem == SDL_SYSWM_X11)
-        {
-            if(relativemouse)
-            {
-                uint mask = ButtonPressMask | ButtonReleaseMask | PointerMotionMask | FocusChangeMask;
-                XGrabPointer(info.info.x11.display, info.info.x11.window, True, mask, GrabModeAsync, GrabModeAsync, info.info.x11.window, None, CurrentTime);
-            }
-            else XUngrabPointer(info.info.x11.display, CurrentTime);
-        }
-    }
-#endif
 }
 
 bool initwindowpos = false;
@@ -361,7 +338,7 @@ void setfullscreen(bool enable)
 {
     if(!screen) return;
     //initwarning(enable ? "fullscreen" : "windowed");
-    SDL_SetWindowFullscreen(screen, enable ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    SDL_SetWindowFullscreen(screen, enable); // borderless at desktop resolution, like SDL2's FULLSCREEN_DESKTOP
     if(!enable)
     {
         SDL_SetWindowSize(screen, scr_w, scr_h);
@@ -408,29 +385,25 @@ void screenres(int w, int h)
 
 ICOMMAND(screenres, "ii", (int *w, int *h), screenres(*w, *h));
 
-static void setgamma(int val)
-{
-    if(screen && SDL_SetWindowBrightness(screen, val/100.0f) < 0) conoutf(CON_ERROR, "Could not set gamma: %s", SDL_GetError());
-}
-
+// SDL3 has no gamma ramps: swapbuffers() applies the gamma with a last pass over the frame instead
 static int curgamma = 100;
+static void setgamma(int val) { curgamma = val; }
+
 VARFNP(gamma, reqgamma, 30, 100, 300,
 {
     if(initing || reqgamma == curgamma) return;
-    curgamma = reqgamma;
-    setgamma(curgamma);
+    setgamma(reqgamma);
 });
 
 void restoregamma()
 {
     if(initing || reqgamma == 100) return;
-    curgamma = reqgamma;
-    setgamma(curgamma);
+    setgamma(reqgamma);
 }
 
 void cleargamma()
 {
-    if(curgamma != 100 && screen) SDL_SetWindowBrightness(screen, 1.0f);
+    curgamma = 100;
 }
 
 int curvsync = -1;
@@ -438,7 +411,7 @@ void restorevsync()
 {
     if(initing || !glcontext) return;
     extern int vsync, vsynctear;
-    if(!SDL_GL_SetSwapInterval(vsync ? (vsynctear ? -1 : 1) : 0))
+    if(SDL_GL_SetSwapInterval(vsync ? (vsynctear ? -1 : 1) : 0))
         curvsync = vsync;
 }
 
@@ -451,7 +424,7 @@ void setupscreen()
 {
     if(glcontext)
     {
-        SDL_GL_DeleteContext(glcontext);
+        SDL_GL_DestroyContext(glcontext);
         glcontext = NULL;
     }
     if(screen)
@@ -462,7 +435,7 @@ void setupscreen()
     curvsync = -1;
 
     SDL_Rect desktop;
-    if(SDL_GetDisplayBounds(0, &desktop) < 0) fatal("failed querying desktop bounds: %s", SDL_GetError());
+    if(!SDL_GetDisplayBounds(SDL_GetPrimaryDisplay(), &desktop)) fatal("failed querying desktop bounds: %s", SDL_GetError());
     desktopw = desktop.w;
     desktoph = desktop.h;
 
@@ -471,12 +444,13 @@ void setupscreen()
     scr_w = min(scr_w, desktopw);
     scr_h = min(scr_h, desktoph);
 
-    int winx = SDL_WINDOWPOS_UNDEFINED, winy = SDL_WINDOWPOS_UNDEFINED, winw = scr_w, winh = scr_h, flags = SDL_WINDOW_RESIZABLE;
+    int winw = scr_w, winh = scr_h;
+    SDL_WindowFlags flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_INPUT_FOCUS | SDL_WINDOW_MOUSE_FOCUS;
     if(fullscreen)
     {
         winw = desktopw;
         winh = desktoph;
-        flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+        flags |= SDL_WINDOW_FULLSCREEN;
         initwindowpos = true;
     }
 
@@ -489,7 +463,7 @@ void setupscreen()
 #endif
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
-    screen = SDL_CreateWindow("Lamiae", winx, winy, winw, winh, SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_INPUT_FOCUS | SDL_WINDOW_MOUSE_FOCUS | flags);
+    screen = SDL_CreateWindow("Lamiae", winw, winh, flags);
     if(!screen) fatal("failed to create OpenGL window: %s", SDL_GetError());
 
     SDL_SetWindowMinimumSize(screen, SCR_MINW, SCR_MINH);
@@ -511,7 +485,7 @@ void setupscreen()
     }
     if(!glcontext) fatal("failed to create OpenGL context: %s", SDL_GetError());
 
-    SDL_GetWindowSize(screen, &screenw, &screenh);
+    SDL_GetWindowSizeInPixels(screen, &screenw, &screenh);
     renderw = min(scr_w, screenw);
     renderh = min(scr_h, screenh);
     hudw = screenw;
@@ -577,10 +551,10 @@ static inline bool filterevent(const SDL_Event &event)
 {
     switch(event.type)
     {
-        case SDL_MOUSEMOTION:
+        case SDL_EVENT_MOUSE_MOTION:
             if(grabinput && !relativemouse && !(SDL_GetWindowFlags(screen) & SDL_WINDOW_FULLSCREEN))
             {
-                if(event.motion.x == screenw / 2 && event.motion.y == screenh / 2)
+                if(int(event.motion.x) == screenw / 2 && int(event.motion.y) == screenh / 2)
                     return false;  // ignore any motion events generated by SDL_WarpMouse
                 #ifdef __APPLE__
                 if(event.motion.y == 0)
@@ -598,7 +572,7 @@ template <int SIZE> static inline bool pumpevents(queue<SDL_Event, SIZE> &events
     {
         SDL_PumpEvents();
         databuf<SDL_Event> buf = events.reserve(events.capacity());
-        int n = SDL_PeepEvents(buf.getbuf(), buf.remaining(), SDL_GETEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT);
+        int n = SDL_PeepEvents(buf.getbuf(), buf.remaining(), SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST);
         if(n <= 0) return false;
         loopi(n) if(filterevent(buf.buf[i])) buf.put(buf.buf[i]);
         events.addbuf(buf);
@@ -608,25 +582,25 @@ template <int SIZE> static inline bool pumpevents(queue<SDL_Event, SIZE> &events
 
 static int interceptkeysym = 0;
 
-static int interceptevents(void *data, SDL_Event *event)
+static bool SDLCALL interceptevents(void *data, SDL_Event *event)
 {
     switch(event->type)
     {
-        case SDL_MOUSEMOTION: return 0;
-        case SDL_KEYDOWN:
-            if(event->key.keysym.sym == interceptkeysym)
+        case SDL_EVENT_MOUSE_MOTION: return false;
+        case SDL_EVENT_KEY_DOWN:
+            if(int(event->key.key) == interceptkeysym)
             {
                 interceptkeysym = -interceptkeysym;
-                return 0;
+                return false;
             }
             break;
     }
-    return 1;
+    return true;
 }
 
 static void clearinterceptkey()
 {
-    SDL_DelEventWatch(interceptevents, NULL);
+    SDL_RemoveEventWatch(interceptevents, NULL);
     interceptkeysym = 0;
 }
 
@@ -659,7 +633,7 @@ bool interceptkey(int sym)
 static void ignoremousemotion()
 {
     SDL_PumpEvents();
-    SDL_FlushEvent(SDL_MOUSEMOTION);
+    SDL_FlushEvent(SDL_EVENT_MOUSE_MOTION);
 }
 
 static void resetmousemotion()
@@ -670,17 +644,20 @@ static void resetmousemotion()
     }
 }
 
-static void checkmousemotion(int &dx, int &dy)
+static void checkmousemotion(float &dx, float &dy)
 {
     while(pumpevents(events))
     {
         SDL_Event &event = events.removing();
-        if(event.type != SDL_MOUSEMOTION) return;
+        if(event.type != SDL_EVENT_MOUSE_MOTION) return;
         dx += event.motion.xrel;
         dy += event.motion.yrel;
         events.remove();
     }
 }
+
+// SDL3 reports mouse motion in floats; carry the fractions over to the next frame
+static float mouseremx = 0, mouseremy = 0;
 
 void checkinput()
 {
@@ -692,79 +669,78 @@ void checkinput()
     {
         SDL_Event &event = events.remove();
 
-        if(focused && event.type!=SDL_WINDOWEVENT) { if(grabinput != (focused>0)) inputgrab(grabinput = focused>0, shouldgrab); focused = 0; }
+        bool windowevent = event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST;
+        if(focused && !windowevent) { if(grabinput != (focused>0)) inputgrab(grabinput = focused>0, shouldgrab); focused = 0; }
 
         switch(event.type)
         {
-            case SDL_QUIT:
+            case SDL_EVENT_QUIT:
                 quit();
                 return;
 
-            case SDL_TEXTINPUT:
-                if(textinputmask && int(event.text.timestamp-textinputtime) >= textinputfilter)
+            case SDL_EVENT_TEXT_INPUT:
+                // event timestamps are in nanoseconds in SDL3
+                if(textinputmask && int(SDL_NS_TO_MS(event.text.timestamp) - textinputtime) >= textinputfilter)
                 {
-                    uchar buf[SDL_TEXTINPUTEVENT_TEXT_SIZE+1];
-                    size_t len = decodeutf8(buf, sizeof(buf)-1, (const uchar *)event.text.text, strlen(event.text.text));
+                    size_t textlen = strlen(event.text.text);
+                    uchar *buf = new uchar[textlen+1];
+                    size_t len = decodeutf8(buf, textlen, (const uchar *)event.text.text, textlen);
                     if(len > 0) { buf[len] = '\0'; processtextinput((const char *)buf, len); }
+                    delete[] buf;
                 }
                 break;
 
-            case SDL_KEYDOWN:
-            case SDL_KEYUP:
+            case SDL_EVENT_KEY_DOWN:
+            case SDL_EVENT_KEY_UP:
                 if(keyrepeatmask || !event.key.repeat)
-                    processkey(event.key.keysym.sym, event.key.state==SDL_PRESSED, event.key.keysym.mod | SDL_GetModState());
+                    processkey(event.key.key, event.key.down, event.key.mod | SDL_GetModState());
                 break;
 
-            case SDL_WINDOWEVENT:
-                switch(event.window.event)
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                quit();
+                break;
+
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                shouldgrab = true;
+                break;
+            case SDL_EVENT_WINDOW_MOUSE_ENTER:
+                shouldgrab = false;
+                focused = 1;
+                break;
+
+            case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                shouldgrab = false;
+                focused = -1;
+                break;
+
+            case SDL_EVENT_WINDOW_MINIMIZED:
+                minimized = true;
+                break;
+
+            case SDL_EVENT_WINDOW_MAXIMIZED:
+            case SDL_EVENT_WINDOW_RESTORED:
+                minimized = false;
+                break;
+
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                SDL_GetWindowSizeInPixels(screen, &screenw, &screenh);
+                if(!(SDL_GetWindowFlags(screen) & SDL_WINDOW_FULLSCREEN))
                 {
-                    case SDL_WINDOWEVENT_CLOSE:
-                        quit();
-                        break;
-
-                    case SDL_WINDOWEVENT_FOCUS_GAINED:
-                        shouldgrab = true;
-                        break;
-                    case SDL_WINDOWEVENT_ENTER:
-                        shouldgrab = false;
-                        focused = 1;
-                        break;
-
-                    case SDL_WINDOWEVENT_LEAVE:
-                    case SDL_WINDOWEVENT_FOCUS_LOST:
-                        shouldgrab = false;
-                        focused = -1;
-                        break;
-
-                    case SDL_WINDOWEVENT_MINIMIZED:
-                        minimized = true;
-                        break;
-
-                    case SDL_WINDOWEVENT_MAXIMIZED:
-                    case SDL_WINDOWEVENT_RESTORED:
-                        minimized = false;
-                        break;
-
-                    case SDL_WINDOWEVENT_RESIZED:
-                        break;
-
-                    case SDL_WINDOWEVENT_SIZE_CHANGED:
-                        SDL_GetWindowSize(screen, &screenw, &screenh);
-                        if(!(SDL_GetWindowFlags(screen) & SDL_WINDOW_FULLSCREEN))
-                        {
-                            scr_w = clamp(screenw, SCR_MINW, SCR_MAXW);
-                            scr_h = clamp(screenh, SCR_MINH, SCR_MAXH);
-                        }
-                        gl_resize();
-                        break;
+                    scr_w = clamp(screenw, SCR_MINW, SCR_MAXW);
+                    scr_h = clamp(screenh, SCR_MINH, SCR_MAXH);
                 }
+                gl_resize();
                 break;
 
-            case SDL_MOUSEMOTION:
+            case SDL_EVENT_MOUSE_MOTION:
                 if(grabinput)
                 {
-                    int dx = event.motion.xrel, dy = event.motion.yrel;
-                    checkmousemotion(dx, dy);
+                    float fx = event.motion.xrel + mouseremx, fy = event.motion.yrel + mouseremy;
+                    checkmousemotion(fx, fy);
+                    int dx = int(fx), dy = int(fy);
+                    mouseremx = fx - dx;
+                    mouseremy = fy - dy;
                     if(!UI::movecursor(dx, dy))
                         mousemove(dx, dy);
                     mousemoved = true;
@@ -772,29 +748,27 @@ void checkinput()
                 else if(shouldgrab) inputgrab(grabinput = true);
                 break;
 
-            case SDL_MOUSEBUTTONDOWN:
-            case SDL_MOUSEBUTTONUP:
-                //if(lasttype==event.type && lastbut==event.button.button) break; // why?? get event twice without it
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_UP:
                 switch(event.button.button)
                 {
-                    case SDL_BUTTON_LEFT: processkey(-1, event.button.state==SDL_PRESSED); break;
-                    case SDL_BUTTON_MIDDLE: processkey(-2, event.button.state==SDL_PRESSED); break;
-                    case SDL_BUTTON_RIGHT: processkey(-3, event.button.state==SDL_PRESSED); break;
-                    case SDL_BUTTON_X1: processkey(-6, event.button.state==SDL_PRESSED); break;
-                    case SDL_BUTTON_X2: processkey(-7, event.button.state==SDL_PRESSED); break;
-                    case SDL_BUTTON_X2 + 1: processkey(-10, event.button.state==SDL_PRESSED); break;
-                    case SDL_BUTTON_X2 + 2: processkey(-11, event.button.state==SDL_PRESSED); break;
-                    case SDL_BUTTON_X2 + 3: processkey(-12, event.button.state==SDL_PRESSED); break;
+                    case SDL_BUTTON_LEFT: processkey(-1, event.button.down); break;
+                    case SDL_BUTTON_MIDDLE: processkey(-2, event.button.down); break;
+                    case SDL_BUTTON_RIGHT: processkey(-3, event.button.down); break;
+                    case SDL_BUTTON_X1: processkey(-6, event.button.down); break;
+                    case SDL_BUTTON_X2: processkey(-7, event.button.down); break;
+                    case SDL_BUTTON_X2 + 1: processkey(-10, event.button.down); break;
+                    case SDL_BUTTON_X2 + 2: processkey(-11, event.button.down); break;
+                    case SDL_BUTTON_X2 + 3: processkey(-12, event.button.down); break;
                 }
-                //lasttype = event.type;
-                //lastbut = event.button.button;
                 break;
 
-            case SDL_MOUSEWHEEL:
-                if(event.wheel.y > 0) { processkey(-4, true); processkey(-4, false); }
-                else if(event.wheel.y < 0) { processkey(-5, true); processkey(-5, false); }
-                else if(event.wheel.x > 0) { processkey(-8, true); processkey(-8, false); }
-                else if(event.wheel.x < 0) { processkey(-9, true); processkey(-9, false); }
+            case SDL_EVENT_MOUSE_WHEEL:
+                // integer_x/y accumulate smooth scrolling (touchpads) into whole wheel steps
+                if(event.wheel.integer_y > 0) { processkey(-4, true); processkey(-4, false); }
+                else if(event.wheel.integer_y < 0) { processkey(-5, true); processkey(-5, false); }
+                else if(event.wheel.integer_x > 0) { processkey(-8, true); processkey(-8, false); }
+                else if(event.wheel.integer_x < 0) { processkey(-9, true); processkey(-9, false); }
                 break;
         }
     }
@@ -807,6 +781,7 @@ void swapbuffers(bool overlay)
 {
     recorder::capture(overlay);
     gle::disable();
+    if(curgamma != 100) applydisplaygamma(curgamma/100.0f);
     SDL_GL_SwapWindow(screen);
 }
 
@@ -991,6 +966,9 @@ int getclockmillis()
 
 VAR(numcpus, 1, 1, 16);
 
+#ifdef WIN32
+#define main lamiaemain // called by WinMain in server.cpp
+#endif
 int main(int argc, char **argv)
 {
     #ifdef WIN32
@@ -1048,20 +1026,14 @@ int main(int argc, char **argv)
         else gameargs.add(argv[i]);
     }
 
-    numcpus = clamp(SDL_GetCPUCount(), 1, 16);
+    numcpus = clamp(SDL_GetNumLogicalCPUCores(), 1, 16);
 
     if(dedicated <= 1)
     {
         logoutf("init: sdl");
 
-        if(SDL_Init(SDL_INIT_TIMER|SDL_INIT_VIDEO|SDL_INIT_AUDIO)<0) fatal("Unable to initialize SDL: %s", SDL_GetError());
-
-#ifdef SDL_VIDEO_DRIVER_X11
-        SDL_version version;
-        SDL_GetVersion(&version);
-        if (SDL_VERSIONNUM(version.major, version.minor, version.patch) <= SDL_VERSIONNUM(2, 0, 12))
-            sdl_xgrab_bug = 1;
-#endif
+        SDL_SetAppMetadata("Lamiae", version, "org.lamiae.Lamiae");
+        if(!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_AUDIO)) fatal("Unable to initialize SDL: %s", SDL_GetError());
     }
 
     logoutf("init: net");
@@ -1076,13 +1048,12 @@ int main(int argc, char **argv)
     game::initclient();
 
     logoutf("init: video");
-    SDL_SetHint(SDL_HINT_GRAB_KEYBOARD, "0");
     #if !defined(WIN32) && !defined(__APPLE__)
     SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
     #endif
     setupscreen();
-    SDL_ShowCursor(SDL_FALSE);
-    SDL_StopTextInput(); // workaround for spurious text-input events getting sent on first text input toggle?
+    SDL_HideCursor();
+    SDL_StopTextInput(screen); // SDL3 may start with text input enabled; it is turned on when needed
 
     logoutf("init: gl");
     gl_checkextensions();

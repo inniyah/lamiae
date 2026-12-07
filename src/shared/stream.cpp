@@ -607,40 +607,49 @@ int listfiles(const char *dir, const char *ext, vector<char *> &files)
 }
 
 #ifndef STANDALONE
-static Sint64 rwopsseek(SDL_RWops *rw, Sint64 pos, int whence)
+// SDL_IOStream wrapper around a stream, for SDL_image/SDL_mixer; closing it leaves the stream open
+static Sint64 SDLCALL sdliosize(void *userdata)
 {
-    stream *f = (stream *)rw->hidden.unknown.data1;
-    if((!pos && whence==SEEK_CUR) || f->seek(pos, whence)) return (int)f->tell();
+    return ((stream *)userdata)->size();
+}
+
+static Sint64 SDLCALL sdlioseek(void *userdata, Sint64 pos, SDL_IOWhence whence)
+{
+    stream *f = (stream *)userdata;
+    int w = whence == SDL_IO_SEEK_SET ? SEEK_SET : (whence == SDL_IO_SEEK_CUR ? SEEK_CUR : SEEK_END);
+    if((!pos && w==SEEK_CUR) || f->seek(pos, w)) return f->tell();
     return -1;
 }
 
-static size_t rwopsread(SDL_RWops *rw, void *buf, size_t size, size_t nmemb)
+static size_t SDLCALL sdlioread(void *userdata, void *buf, size_t size, SDL_IOStatus *status)
 {
-    stream *f = (stream *)rw->hidden.unknown.data1;
-    return f->read(buf, size*nmemb)/size;
+    size_t n = ((stream *)userdata)->read(buf, size);
+    if(n < size) *status = n > 0 || ((stream *)userdata)->end() ? SDL_IO_STATUS_EOF : SDL_IO_STATUS_ERROR;
+    return n;
 }
 
-static size_t rwopswrite(SDL_RWops *rw, const void *buf, size_t size, size_t nmemb)
+static size_t SDLCALL sdliowrite(void *userdata, const void *buf, size_t size, SDL_IOStatus *status)
 {
-    stream *f = (stream *)rw->hidden.unknown.data1;
-    return f->write(buf, size*nmemb)/size;
+    size_t n = ((stream *)userdata)->write(buf, size);
+    if(n < size) *status = SDL_IO_STATUS_ERROR;
+    return n;
 }
 
-static int rwopsclose(SDL_RWops *rw)
+static bool SDLCALL sdlioclose(void *userdata)
 {
-    return 0;
+    return true;
 }
 
-SDL_RWops *stream::rwops()
+SDL_IOStream *stream::sdlio()
 {
-    SDL_RWops *rw = SDL_AllocRW();
-    if(!rw) return NULL;
-    rw->hidden.unknown.data1 = this;
-    rw->seek = rwopsseek;
-    rw->read = rwopsread;
-    rw->write = rwopswrite;
-    rw->close = rwopsclose;
-    return rw;
+    SDL_IOStreamInterface iface;
+    SDL_INIT_INTERFACE(&iface);
+    iface.size = sdliosize;
+    iface.seek = sdlioseek;
+    iface.read = sdlioread;
+    iface.write = sdliowrite;
+    iface.close = sdlioclose;
+    return SDL_OpenIO(&iface, this);
 }
 #endif
 

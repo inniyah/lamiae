@@ -548,10 +548,10 @@ struct ImageData
 
     void wrap(SDL_Surface *s)
     {
-        setdata((uchar *)s->pixels, s->w, s->h, s->format->BytesPerPixel);
+        setdata((uchar *)s->pixels, s->w, s->h, SDL_BYTESPERPIXEL(s->format));
         pitch = s->pitch;
         owner = s;
-        freefunc = (void (*)(void *))SDL_FreeSurface;
+        freefunc = (void (*)(void *))SDL_DestroySurface;
     }
 };
 

@@ -1530,7 +1530,7 @@ struct stream
     template<class T> T getbig() { return bigswap(get<T>()); }
 
 #ifndef STANDALONE
-    SDL_RWops *rwops();
+    SDL_IOStream *sdlio(); // SDL_CloseIO() on it doesn't close the stream
 #endif
 };
 

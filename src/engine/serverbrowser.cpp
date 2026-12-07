@@ -16,8 +16,8 @@ struct resolverresult
 vector<resolverthread> resolverthreads;
 vector<const char *> resolverqueries;
 vector<resolverresult> resolverresults;
-SDL_mutex *resolvermutex;
-SDL_cond *querycond, *resultcond;
+SDL_Mutex *resolvermutex;
+SDL_Condition *querycond, *resultcond;
 
 #define RESOLVERTHREADS 2
 #define RESOLVERLIMIT 3000
@@ -28,12 +28,12 @@ int resolverloop(void * data)
     SDL_LockMutex(resolvermutex);
     SDL_Thread *thread = rt->thread;
     SDL_UnlockMutex(resolvermutex);
-    if(!thread || SDL_GetThreadID(thread) != SDL_ThreadID())
+    if(!thread || SDL_GetThreadID(thread) != SDL_GetCurrentThreadID())
         return 0;
     while(thread == rt->thread)
     {
         SDL_LockMutex(resolvermutex);
-        while(resolverqueries.empty()) SDL_CondWait(querycond, resolvermutex);
+        while(resolverqueries.empty()) SDL_WaitCondition(querycond, resolvermutex);
         rt->query = resolverqueries.pop();
         rt->starttime = totalmillis;
         SDL_UnlockMutex(resolvermutex);
@@ -49,7 +49,7 @@ int resolverloop(void * data)
             rr.address = address;
             rt->query = NULL;
             rt->starttime = 0;
-            SDL_CondSignal(resultcond);
+            SDL_SignalCondition(resultcond);
         }
         SDL_UnlockMutex(resolvermutex);
     }
@@ -59,8 +59,8 @@ int resolverloop(void * data)
 void resolverinit()
 {
     resolvermutex = SDL_CreateMutex();
-    querycond = SDL_CreateCond();
-    resultcond = SDL_CreateCond();
+    querycond = SDL_CreateCondition();
+    resultcond = SDL_CreateCondition();
 
     SDL_LockMutex(resolvermutex);
     loopi(RESOLVERTHREADS)
@@ -78,9 +78,7 @@ void resolverstop(resolverthread &rt)
     SDL_LockMutex(resolvermutex);
     if(rt.query)
     {
-#if SDL_VERSION_ATLEAST(2, 0, 2)
         SDL_DetachThread(rt.thread);
-#endif
         rt.thread = SDL_CreateThread(resolverloop, "resolver", &rt);
     }
     rt.query = NULL;
@@ -109,7 +107,7 @@ void resolverquery(const char *name)
 
     SDL_LockMutex(resolvermutex);
     resolverqueries.add(name);
-    SDL_CondSignal(querycond);
+    SDL_SignalCondition(querycond);
     SDL_UnlockMutex(resolvermutex);
 }
 
@@ -147,12 +145,12 @@ bool resolverwait(const char *name, ENetAddress *address)
 
     SDL_LockMutex(resolvermutex);
     resolverqueries.add(name);
-    SDL_CondSignal(querycond);
-    int starttime = SDL_GetTicks(), timeout = 0;
+    SDL_SignalCondition(querycond);
+    int starttime = int(SDL_GetTicks()), timeout = 0;
     bool resolved = false;
     for(;;)
     {
-        SDL_CondWaitTimeout(resultcond, resolvermutex, 250);
+        SDL_WaitConditionTimeout(resultcond, resolvermutex, 250);
         loopv(resolverresults) if(resolverresults[i].query == name)
         {
             address->host = resolverresults[i].address.host;
@@ -162,7 +160,7 @@ bool resolverwait(const char *name, ENetAddress *address)
         }
         if(resolved) break;
 
-        timeout = SDL_GetTicks() - starttime;
+        timeout = int(SDL_GetTicks()) - starttime;
         renderprogress(min(float(timeout)/RESOLVERLIMIT, 1.0f), text);
         if(interceptkey(SDLK_ESCAPE)) timeout = RESOLVERLIMIT + 1;
         if(timeout > RESOLVERLIMIT) break;
@@ -187,7 +185,7 @@ int connectwithtimeout(ENetSocket sock, const char *hostname, const ENetAddress 
     renderprogress(0, text);
 
     ENetSocketSet readset, writeset;
-    if(!enet_socket_connect(sock, &address)) for(int starttime = SDL_GetTicks(), timeout = 0; timeout <= CONNLIMIT;)
+    if(!enet_socket_connect(sock, &address)) for(int starttime = int(SDL_GetTicks()), timeout = 0; timeout <= CONNLIMIT;)
     {
         ENET_SOCKETSET_EMPTY(readset);
         ENET_SOCKETSET_EMPTY(writeset);
@@ -204,7 +202,7 @@ int connectwithtimeout(ENetSocket sock, const char *hostname, const ENetAddress 
                 return 0;
             }
         }
-        timeout = SDL_GetTicks() - starttime;
+        timeout = int(SDL_GetTicks()) - starttime;
         renderprogress(min(float(timeout)/CONNLIMIT, 1.0f), text);
         if(interceptkey(SDLK_ESCAPE)) break;
     }
@@ -628,7 +626,7 @@ void retrieveservers(vector<char> &data)
     defformatstring(text, "retrieving servers from %s... (esc to abort)", mastername);
     renderprogress(0, text);
 
-    int starttime = SDL_GetTicks(), timeout = 0;
+    int starttime = int(SDL_GetTicks()), timeout = 0;
     const char *req = "list\n";
     int reqlen = strlen(req);
     ENetBuffer buf;
@@ -645,7 +643,7 @@ void retrieveservers(vector<char> &data)
             reqlen -= sent;
             if(reqlen <= 0) break;
         }
-        timeout = SDL_GetTicks() - starttime;
+        timeout = int(SDL_GetTicks()) - starttime;
         renderprogress(min(float(timeout)/RETRIEVELIMIT, 1.0f), text);
         if(interceptkey(SDLK_ESCAPE)) timeout = RETRIEVELIMIT + 1;
         if(timeout > RETRIEVELIMIT) break;
@@ -663,7 +661,7 @@ void retrieveservers(vector<char> &data)
             if(recv <= 0) break;
             data.advance(recv);
         }
-        timeout = SDL_GetTicks() - starttime;
+        timeout = int(SDL_GetTicks()) - starttime;
         renderprogress(min(float(timeout)/RETRIEVELIMIT, 1.0f), text);
         if(interceptkey(SDLK_ESCAPE)) timeout = RETRIEVELIMIT + 1;
         if(timeout > RETRIEVELIMIT) break;

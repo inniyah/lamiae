@@ -1,19 +1,33 @@
-// sound.cpp: basic positional sound using sdl_mixer
+// sound.cpp: basic positional sound using SDL3_mixer
 
 #include "engine.h"
-#include "SDL_mixer.h"
+#include <SDL3_mixer/SDL_mixer.h>
 
 bool nosound = true;
+
+// SDL3_mixer has no numbered channels: each of our channels plays on its own track,
+// and music has a track of its own
+static MIX_Mixer *mixer = NULL;
+static vector<MIX_Track *> tracks;
+static MIX_Track *musictrack = NULL;
+
+MIX_Mixer *getmixer() { return mixer; } // for movie.cpp
+
+static inline MIX_Track *gettrack(int n) { return tracks.inrange(n) ? tracks[n] : NULL; }
+static void haltchannel(int n) { if(MIX_Track *t = gettrack(n)) MIX_StopTrack(t, 0); }
+
+// volumes are kept in SDL2_mixer's 0..MIX_MAX_VOLUME range, so the sound code and configs keep their meaning
+#define MIX_MAX_VOLUME 128
 
 struct soundsample
 {
     char *name;
-    Mix_Chunk *chunk;
+    MIX_Audio *chunk;
 
     soundsample() : name(NULL), chunk(NULL) {}
     ~soundsample() { DELETEA(name); }
 
-    void cleanup() { if(chunk) { Mix_FreeChunk(chunk); chunk = NULL; } }
+    void cleanup() { if(chunk) { MIX_DestroyAudio(chunk); chunk = NULL; } }
     bool load(const char *dir, bool msg = false);
 };
 
@@ -102,8 +116,15 @@ void freechannel(int n)
 void syncchannel(soundchannel &chan)
 {
     if(!chan.dirty) return;
-    if(!Mix_FadingChannel(chan.id)) Mix_Volume(chan.id, chan.volume);
-    Mix_SetPanning(chan.id, 255-chan.pan, chan.pan);
+    MIX_Track *track = gettrack(chan.id);
+    if(track)
+    {
+        // fades are applied on top of the gain in SDL3_mixer, so the gain can always be set
+        MIX_SetTrackGain(track, chan.volume/float(MIX_MAX_VOLUME));
+        // same curve as SDL2_mixer's Mix_SetPanning(255-pan, pan)
+        MIX_StereoGains gains = { (255-chan.pan)/255.0f, chan.pan/255.0f };
+        MIX_SetTrackStereo(track, &gains);
+    }
     chan.dirty = false;
 }
 
@@ -113,7 +134,7 @@ void stopchannels()
     {
         soundchannel &chan = channels[i];
         if(!chan.inuse) continue;
-        Mix_HaltChannel(i);
+        haltchannel(i);
         freechannel(i);
     }
 }
@@ -131,14 +152,21 @@ VARFP(musicvol, 0, 60, 255, setmusicvol(soundvol ? musicvol : 0));
 
 char *musicfile = NULL, *musicdonecmd = NULL;
 
-Mix_Music *music = NULL;
-SDL_RWops *musicrw = NULL;
-stream *musicstream = NULL;
+MIX_Audio *music = NULL;
 
 void setmusicvol(int musicvol)
 {
     if(nosound) return;
-    if(music) Mix_VolumeMusic((musicvol*MIX_MAX_VOLUME)/255);
+    if(music) MIX_SetTrackGain(musictrack, musicvol/255.0f);
+}
+
+static void freemusic()
+{
+    if(!music) return;
+    MIX_StopTrack(musictrack, 0);
+    MIX_SetTrackAudio(musictrack, NULL);
+    MIX_DestroyAudio(music);
+    music = NULL;
 }
 
 void stopmusic()
@@ -146,23 +174,12 @@ void stopmusic()
     if(nosound) return;
     DELETEA(musicfile);
     DELETEA(musicdonecmd);
-    if(music)
-    {
-        Mix_HaltMusic();
-        Mix_FreeMusic(music);
-        music = NULL;
-    }
-    if(musicrw) { SDL_FreeRW(musicrw); musicrw = NULL; }
-    DELETEP(musicstream);
+    freemusic();
 }
 
-#ifdef WIN32
-#define AUDIODRIVER "directsound winmm"
-#else
-#define AUDIODRIVER ""
-#endif
+// with SDL3 the default ("") picks the best driver; it also honours the SDL_AUDIO_DRIVER environment variable
 bool shouldinitaudio = true;
-SVARF(audiodriver, AUDIODRIVER, { shouldinitaudio = true; initwarning("sound configuration", INIT_RESET, CHANGE_SOUND); });
+SVARF(audiodriver, "", { shouldinitaudio = true; initwarning("sound configuration", INIT_RESET, CHANGE_SOUND); });
 VARF(sound, 0, 1, 1, { shouldinitaudio = true; initwarning("sound configuration", INIT_RESET, CHANGE_SOUND); });
 VARF(soundchans, 1, 32, 128, initwarning("sound configuration", INIT_RESET, CHANGE_SOUND));
 VARF(soundfreq, 0, 44100, 48000, initwarning("sound configuration", INIT_RESET, CHANGE_SOUND));
@@ -170,55 +187,38 @@ VARF(soundbufferlen, 128, 1024, 4096, initwarning("sound configuration", INIT_RE
 
 bool initaudio()
 {
-    static string fallback = "";
-    static bool initfallback = true;
-    static bool restorefallback = false;
-    if(initfallback)
-    {
-        initfallback = false;
-        if(char *env = SDL_getenv("SDL_AUDIODRIVER")) copystring(fallback, env);
-    }
-    if(!fallback[0] && audiodriver[0])
+    // try the configured drivers in order (SDL3 takes a comma separated list), then SDL's default;
+    // the SDL_AUDIO_DRIVER environment variable overrides both
+    if(audiodriver[0])
     {
         vector<char*> drivers;
         explodelist(audiodriver, drivers);
-        loopv(drivers)
-        {
-            restorefallback = true;
-            SDL_setenv("SDL_AUDIODRIVER", drivers[i], 1);
-            if(SDL_InitSubSystem(SDL_INIT_AUDIO) >= 0)
-            {
-                drivers.deletearrays();
-                return true;
-            }
-        }
+        vector<char> list;
+        loopv(drivers) { if(i) list.add(','); list.put(drivers[i], strlen(drivers[i])); }
+        list.add('\0');
         drivers.deletearrays();
+        SDL_SetHint(SDL_HINT_AUDIO_DRIVER, list.getbuf());
+        if(SDL_InitSubSystem(SDL_INIT_AUDIO)) return true;
+        SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
     }
-    if(restorefallback)
-    {
-        restorefallback = false;
-    #ifdef WIN32
-        SDL_setenv("SDL_AUDIODRIVER", fallback, 1);
-    #else
-        unsetenv("SDL_AUDIODRIVER");
-    #endif
-    }
-    if(SDL_InitSubSystem(SDL_INIT_AUDIO) >= 0) return true;
+    if(SDL_InitSubSystem(SDL_INIT_AUDIO)) return true;
     conoutf(CON_ERROR, "sound init failed: %s", SDL_GetError());
     return false;
 }
 
+static void closeaudio()
+{
+    if(!mixer) return;
+    loopv(tracks) MIX_DestroyTrack(tracks[i]);
+    tracks.setsize(0);
+    if(musictrack) { MIX_DestroyTrack(musictrack); musictrack = NULL; }
+    MIX_DestroyMixer(mixer);
+    mixer = NULL;
+    MIX_Quit();
+}
+
 void initsound()
 {
-    SDL_version version;
-    SDL_GetVersion(&version);
-    if(version.major == 2 && version.minor == 0 && version.patch == 6)
-    {
-        nosound = true;
-        if(sound) conoutf(CON_ERROR, "audio is broken in SDL 2.0.6");
-        return;
-    }
-
     if(shouldinitaudio)
     {
         shouldinitaudio = false;
@@ -230,22 +230,48 @@ void initsound()
         }
     }
 
-    if(Mix_OpenAudio(soundfreq, MIX_DEFAULT_FORMAT, 2, soundbufferlen)<0)
+    if(!MIX_Init())
     {
         nosound = true;
-        conoutf(CON_ERROR, "sound init failed (SDL_mixer): %s", Mix_GetError());
+        conoutf(CON_ERROR, "sound init failed (SDL_mixer): %s", SDL_GetError());
         return;
     }
-    Mix_AllocateChannels(soundchans);
-    maxchannels = soundchans;
+    // the buffer length is a device setting in SDL3, given as a hint before opening it
+    defformatstring(frames, "%d", soundbufferlen);
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, frames);
+    SDL_AudioSpec spec;
+    spec.format = SDL_AUDIO_F32;
+    spec.channels = 2;
+    spec.freq = soundfreq;
+    mixer = MIX_CreateMixerDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, soundfreq ? &spec : NULL);
+    if(!mixer)
+    {
+        nosound = true;
+        conoutf(CON_ERROR, "sound init failed (SDL_mixer): %s", SDL_GetError());
+        MIX_Quit();
+        return;
+    }
+    loopi(soundchans)
+    {
+        MIX_Track *t = MIX_CreateTrack(mixer);
+        if(!t) break;
+        tracks.add(t);
+    }
+    musictrack = MIX_CreateTrack(mixer);
+    if(!musictrack || tracks.empty())
+    {
+        nosound = true;
+        conoutf(CON_ERROR, "sound init failed (SDL_mixer): %s", SDL_GetError());
+        closeaudio();
+        return;
+    }
+    maxchannels = tracks.length();
     nosound = false;
 }
 
 void musicdone()
 {
-    if(music) { Mix_HaltMusic(); Mix_FreeMusic(music); music = NULL; }
-    if(musicrw) { SDL_FreeRW(musicrw); musicrw = NULL; }
-    DELETEP(musicstream);
+    freemusic();
     DELETEA(musicfile);
     if(!musicdonecmd) return;
     char *cmd = musicdonecmd;
@@ -254,22 +280,36 @@ void musicdone()
     delete[] cmd;
 }
 
-Mix_Music *loadmusic(const char *name)
+// loads the whole file into memory still compressed (MIX_LoadAudio_IO copies it), decoding as it plays
+static MIX_Audio *loadaudio(const char *name, bool predecode)
 {
-    if(!musicstream) musicstream = openzipfile(name, "rb");
-    if(musicstream)
+    MIX_Audio *a = NULL;
+    stream *z = openzipfile(name, "rb");
+    if(z)
     {
-        if(!musicrw) musicrw = musicstream->rwops();
-        if(!musicrw) DELETEP(musicstream);
+        SDL_IOStream *rw = z->sdlio();
+        if(rw) a = MIX_LoadAudio_IO(mixer, rw, predecode, true);
+        delete z;
     }
-    if(musicrw) music = Mix_LoadMUSType_RW(musicrw, MUS_NONE, 0);
-    else music = Mix_LoadMUS(findfile(name, "rb"));
-    if(!music)
-    {
-        if(musicrw) { SDL_FreeRW(musicrw); musicrw = NULL; }
-        DELETEP(musicstream);
-    }
+    if(!a) a = MIX_LoadAudio(mixer, findfile(name, "rb"), predecode);
+    return a;
+}
+
+MIX_Audio *loadmusic(const char *name)
+{
+    freemusic();
+    music = loadaudio(name, false);
     return music;
+}
+
+static void playmusic(bool loop)
+{
+    MIX_SetTrackAudio(musictrack, music);
+    MIX_SetTrackGain(musictrack, musicvol/255.0f);
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetNumberProperty(props, MIX_PROP_PLAY_LOOPS_NUMBER, loop ? -1 : 0);
+    MIX_PlayTrack(musictrack, props);
+    SDL_DestroyProperties(props);
 }
 
 const char *exts[] = { "", ".ogg", ".mid", ".flac", ".wav" };
@@ -300,8 +340,7 @@ void startmusic(char *name, char *cmd)
                     DELETEA(musicdonecmd);
                     musicfile = newstring(file);
                     if(cmd[0]) musicdonecmd = newstring(cmd);
-                    Mix_PlayMusic(music, cmd[0] ? 0 : -1);
-                    Mix_VolumeMusic((musicvol*MIX_MAX_VOLUME)/255);
+                    playmusic(!cmd[0]);
                     intret(1);
                     return;
                 }
@@ -316,22 +355,9 @@ void startmusic(char *name, char *cmd)
 
 COMMANDN(music, startmusic, "ss");
 
-static Mix_Chunk *loadwav(const char *name)
+static MIX_Audio *loadwav(const char *name)
 {
-    Mix_Chunk *c = NULL;
-    stream *z = openzipfile(name, "rb");
-    if(z)
-    {
-        SDL_RWops *rw = z->rwops();
-        if(rw)
-        {
-            c = Mix_LoadWAV_RW(rw, 0);
-            SDL_FreeRW(rw);
-        }
-        delete z;
-    }
-    if(!c) c = Mix_LoadWAV(findfile(name, "rb"));
-    return c;
+    return loadaudio(name, true); // sound effects are short and played often: decode them once
 }
 
 bool soundsample::load(const char *dir, bool msg)
@@ -431,7 +457,7 @@ static struct soundtype
             soundchannel &chan = channels[i];
             if(chan.inuse && slots.inbuf(chan.slot))
             {
-                Mix_HaltChannel(i);
+                haltchannel(i);
                 freechannel(i);
             }
         }
@@ -505,7 +531,7 @@ void clear_sound()
 
     gamesounds.cleanup();
     mapsounds.cleanup();
-    Mix_CloseAudio();
+    closeaudio();
     resetchannels();
 }
 
@@ -513,7 +539,7 @@ void stopmapsounds()
 {
     loopv(channels) if(channels[i].inuse && channels[i].ent)
     {
-        Mix_HaltChannel(i);
+        haltchannel(i);
         freechannel(i);
     }
 }
@@ -533,7 +559,7 @@ void stopmapsound(extentity *e)
         soundchannel &chan = channels[i];
         if(chan.inuse && chan.ent == e)
         {
-            Mix_HaltChannel(i);
+            haltchannel(i);
             freechannel(i);
         }
     }
@@ -598,7 +624,7 @@ void reclaimchannels()
     loopv(channels)
     {
         soundchannel &chan = channels[i];
-        if(chan.inuse && !Mix_Playing(i)) freechannel(i);
+        if(chan.inuse && !(gettrack(i) && MIX_TrackPlaying(gettrack(i)))) freechannel(i);
     }
 }
 
@@ -627,8 +653,8 @@ void updatesounds()
     }
     if(music)
     {
-        if(!Mix_PlayingMusic()) musicdone();
-        else if(Mix_PausedMusic()) Mix_ResumeMusic();
+        if(!MIX_TrackPlaying(musictrack)) musicdone();
+        else if(MIX_TrackPaused(musictrack)) MIX_ResumeTrack(musictrack);
     }
 }
 
@@ -673,7 +699,7 @@ int playsound(int n, const vec *loc, extentity *ent, int flags, int loops, int f
         {
             if(channels.inrange(chanid) && sounds.playing(channels[chanid], config))
             {
-                Mix_HaltChannel(chanid);
+                haltchannel(chanid);
                 freechannel(chanid);
             }
             return -1;
@@ -715,28 +741,30 @@ int playsound(int n, const vec *loc, extentity *ent, int flags, int loops, int f
     chanid = -1;
     loopv(channels) if(!channels[i].inuse) { chanid = i; break; }
     if(chanid < 0 && channels.length() < maxchannels) chanid = channels.length();
-    if(chanid < 0) loopv(channels) if(!channels[i].volume) { Mix_HaltChannel(i); freechannel(i); chanid = i; break; }
+    if(chanid < 0) loopv(channels) if(!channels[i].volume) { haltchannel(i); freechannel(i); chanid = i; break; }
     if(chanid < 0) return -1;
 
+    MIX_Track *track = gettrack(chanid);
+    if(!track) return -1;
     soundchannel &chan = newchannel(chanid, &slot, loc, ent, flags, radius);
     updatechannel(chan);
-    int playing = -1;
-    if(fade)
-    {
-        Mix_Volume(chanid, chan.volume);
-        playing = expire >= 0 ? Mix_FadeInChannelTimed(chanid, slot.sample->chunk, loops, fade, expire) : Mix_FadeInChannel(chanid, slot.sample->chunk, loops, fade);
-    }
-    else playing = expire >= 0 ? Mix_PlayChannelTimed(chanid, slot.sample->chunk, loops, expire) : Mix_PlayChannel(chanid, slot.sample->chunk, loops);
-    if(playing >= 0) syncchannel(chan);
-    else freechannel(chanid);
-    return playing;
+    syncchannel(chan); // set gain and panning before it starts
+    MIX_SetTrackAudio(track, slot.sample->chunk);
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetNumberProperty(props, MIX_PROP_PLAY_LOOPS_NUMBER, loops);
+    if(fade > 0) SDL_SetNumberProperty(props, MIX_PROP_PLAY_FADE_IN_MILLISECONDS_NUMBER, fade);
+    if(expire >= 0) SDL_SetNumberProperty(props, MIX_PROP_PLAY_MAX_MILLISECONDS_NUMBER, expire);
+    bool playing = MIX_PlayTrack(track, props);
+    SDL_DestroyProperties(props);
+    if(!playing) { freechannel(chanid); return -1; }
+    return chanid;
 }
 
 void stopsounds()
 {
     loopv(channels) if(channels[i].inuse)
     {
-        Mix_HaltChannel(i);
+        haltchannel(i);
         freechannel(i);
     }
 }
@@ -745,9 +773,10 @@ bool stopsound(int n, int chanid, int fade)
 {
     if(!gamesounds.configs.inrange(n) || !channels.inrange(chanid) || !gamesounds.playing(channels[chanid], gamesounds.configs[n])) return false;
     if(dbgsound) conoutf(CON_DEBUG, "stopsound: %s%s", gamesounds.dir, channels[chanid].slot->sample->name);
-    if(!fade || !Mix_FadeOutChannel(chanid, fade))
+    MIX_Track *track = gettrack(chanid);
+    if(!fade || !track || !MIX_StopTrack(track, MIX_TrackMSToFrames(track, fade)))
     {
-        Mix_HaltChannel(chanid);
+        haltchannel(chanid);
         freechannel(chanid);
     }
     return true;
@@ -788,17 +817,13 @@ void writemapsounds(stream *f)
 void resetsound()
 {
     clearchanges(CHANGE_SOUND);
+    bool hadmusic = music != NULL;
     if(!nosound)
     {
         gamesounds.cleanupsamples();
         mapsounds.cleanupsamples();
-        if(music)
-        {
-            Mix_HaltMusic();
-            Mix_FreeMusic(music);
-        }
-        if(musicstream) musicstream->seek(0, SEEK_SET);
-        Mix_CloseAudio();
+        freemusic();
+        closeaudio();
     }
     initsound();
     resetchannels();
@@ -806,16 +831,11 @@ void resetsound()
     {
         DELETEA(musicfile);
         DELETEA(musicdonecmd);
-        music = NULL;
         gamesounds.cleanupsamples();
         mapsounds.cleanupsamples();
         return;
     }
-    if(music && loadmusic(musicfile))
-    {
-        Mix_PlayMusic(music, musicdonecmd ? 0 : -1);
-        Mix_VolumeMusic((musicvol*MIX_MAX_VOLUME)/255);
-    }
+    if(hadmusic && musicfile && loadmusic(musicfile)) playmusic(!musicdonecmd);
     else
     {
         DELETEA(musicfile);

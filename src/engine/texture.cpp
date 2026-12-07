@@ -1,12 +1,7 @@
 // texture.cpp: texture slot management
 
 #include "engine.h"
-#include "SDL_image.h"
-
-#ifndef SDL_IMAGE_VERSION_ATLEAST
-#define SDL_IMAGE_VERSION_ATLEAST(X, Y, Z) \
-    (SDL_VERSIONNUM(SDL_IMAGE_MAJOR_VERSION, SDL_IMAGE_MINOR_VERSION, SDL_IMAGE_PATCHLEVEL) >= SDL_VERSIONNUM(X, Y, Z))
-#endif
+#include <SDL3_image/SDL_image.h>
 
 template<int BPP> static void halvetexture(uchar * RESTRICT src, uint sw, uint sh, uint stride, uchar * RESTRICT dst)
 {
@@ -1290,78 +1285,110 @@ static Texture *newtexture(Texture *t, const char *rname, ImageData &s, int clam
     return t;
 }
 
-#if SDL_BYTEORDER == SDL_BIG_ENDIAN
-#define RGBAMASKS 0xff000000, 0x00ff0000, 0x0000ff00, 0x000000ff
-#define RGBMASKS  0xff0000, 0x00ff00, 0x0000ff, 0
-#else
-#define RGBAMASKS 0x000000ff, 0x0000ff00, 0x00ff0000, 0xff000000
-#define RGBMASKS  0x0000ff, 0x00ff00, 0xff0000, 0
-#endif
+// the engine's images are bytes in R, G, B(, A) order, which these formats describe on any endianness
+#define RGBFORMAT  SDL_PIXELFORMAT_RGB24
+#define RGBAFORMAT SDL_PIXELFORMAT_RGBA32
 
 SDL_Surface *wrapsurface(void *data, int width, int height, int bpp)
 {
     switch(bpp)
     {
-        case 3: return SDL_CreateRGBSurfaceFrom(data, width, height, 8*bpp, bpp*width, RGBMASKS);
-        case 4: return SDL_CreateRGBSurfaceFrom(data, width, height, 8*bpp, bpp*width, RGBAMASKS);
+        case 3: return SDL_CreateSurfaceFrom(width, height, RGBFORMAT, data, bpp*width);
+        case 4: return SDL_CreateSurfaceFrom(width, height, RGBAFORMAT, data, bpp*width);
     }
     return NULL;
 }
 
 SDL_Surface *creatergbsurface(SDL_Surface *os)
 {
-    SDL_Surface *ns = SDL_CreateRGBSurface(SDL_SWSURFACE, os->w, os->h, 24, RGBMASKS);
+    SDL_Surface *ns = SDL_CreateSurface(os->w, os->h, RGBFORMAT);
     if(ns) SDL_BlitSurface(os, NULL, ns, NULL);
-    SDL_FreeSurface(os);
+    SDL_DestroySurface(os);
     return ns;
 }
 
 SDL_Surface *creatergbasurface(SDL_Surface *os)
 {
-    SDL_Surface *ns = SDL_CreateRGBSurface(SDL_SWSURFACE, os->w, os->h, 32, RGBAMASKS);
+    SDL_Surface *ns = SDL_CreateSurface(os->w, os->h, RGBAFORMAT);
     if(ns)
     {
         SDL_SetSurfaceBlendMode(os, SDL_BLENDMODE_NONE);
         SDL_BlitSurface(os, NULL, ns, NULL);
     }
-    SDL_FreeSurface(os);
+    SDL_DestroySurface(os);
     return ns;
 }
 
 bool checkgrayscale(SDL_Surface *s)
 {
     // gray scale images have 256 levels, no colorkey, and the palette is a ramp
-    if(s->format->palette)
+    SDL_Palette *palette = SDL_GetSurfacePalette(s);
+    if(palette)
     {
-        if(s->format->palette->ncolors != 256 || SDL_GetColorKey(s, NULL) >= 0) return false;
-        const SDL_Color *colors = s->format->palette->colors;
+        if(palette->ncolors != 256 || SDL_SurfaceHasColorKey(s)) return false;
+        const SDL_Color *colors = palette->colors;
         loopi(256) if(colors[i].r != i || colors[i].g != i || colors[i].b != i) return false;
     }
     return true;
 }
 
+// SDL3_image keeps 1, 2 and 4 bit images packed (e.g. SDL_PIXELFORMAT_INDEX1): expand them like SDL2_image did,
+// gray ones to 8 bit gray and the rest to RGB(A)
+static SDL_Surface *expandpackedsurface(SDL_Surface *os)
+{
+    SDL_Palette *palette = SDL_GetSurfacePalette(os);
+    bool gray = palette && !SDL_SurfaceHasColorKey(os) && SDL_ISPIXELFORMAT_INDEXED(os->format);
+    if(gray) loopi(palette->ncolors) if(palette->colors[i].r != palette->colors[i].g || palette->colors[i].r != palette->colors[i].b) { gray = false; break; }
+    if(!gray) return SDL_SurfaceHasColorKey(os) ? creatergbasurface(os) : creatergbsurface(os);
+
+    SDL_Surface *ns = SDL_CreateSurface(os->w, os->h, SDL_PIXELFORMAT_INDEX8);
+    SDL_Palette *ramp = ns ? SDL_CreateSurfacePalette(ns) : NULL;
+    if(ramp && ramp->ncolors == 256)
+    {
+        SDL_Color colors[256];
+        loopi(256) { colors[i].r = colors[i].g = colors[i].b = i; colors[i].a = 255; }
+        SDL_SetPaletteColors(ramp, colors, 0, 256);
+        int bits = SDL_BITSPERPIXEL(os->format), mask = (1<<bits)-1;
+        bool msb = SDL_PIXELORDER(os->format) == SDL_BITMAPORDER_1234;
+        loop(y, os->h)
+        {
+            const uchar *src = (const uchar *)os->pixels + y*os->pitch;
+            uchar *dst = (uchar *)ns->pixels + y*ns->pitch;
+            loop(x, os->w)
+            {
+                int bit = x*bits, shift = msb ? 8 - bits - (bit&7) : (bit&7), index = (src[bit>>3]>>shift)&mask;
+                dst[x] = index < palette->ncolors ? palette->colors[index].r : 0;
+            }
+        }
+    }
+    else if(ns) { SDL_DestroySurface(ns); ns = NULL; }
+    SDL_DestroySurface(os);
+    return ns;
+}
+
 SDL_Surface *fixsurfaceformat(SDL_Surface *s)
 {
     if(!s) return NULL;
-    if(!s->pixels || min(s->w, s->h) <= 0 || s->format->BytesPerPixel <= 0)
+    if(!s->pixels || min(s->w, s->h) <= 0)
     {
-        SDL_FreeSurface(s);
+        SDL_DestroySurface(s);
         return NULL;
     }
-    static const uint rgbmasks[] = { RGBMASKS }, rgbamasks[] = { RGBAMASKS };
-    switch(s->format->BytesPerPixel)
+    if(SDL_BYTESPERPIXEL(s->format) <= 0) return expandpackedsurface(s);
+    switch(SDL_BYTESPERPIXEL(s->format))
     {
         case 1:
-            if(!checkgrayscale(s)) return SDL_GetColorKey(s, NULL) >= 0 ? creatergbasurface(s) : creatergbsurface(s);
+            if(!checkgrayscale(s)) return SDL_SurfaceHasColorKey(s) ? creatergbasurface(s) : creatergbsurface(s);
             break;
         case 3:
-            if(s->format->Rmask != rgbmasks[0] || s->format->Gmask != rgbmasks[1] || s->format->Bmask != rgbmasks[2])
-                return creatergbsurface(s);
+            if(s->format != RGBFORMAT) return creatergbsurface(s);
             break;
         case 4:
-            if(s->format->Rmask != rgbamasks[0] || s->format->Gmask != rgbamasks[1] || s->format->Bmask != rgbamasks[2] || s->format->Amask != rgbamasks[3])
-                return s->format->Amask ? creatergbasurface(s) : creatergbsurface(s);
+            if(s->format != RGBAFORMAT) return SDL_ISPIXELFORMAT_ALPHA(s->format) ? creatergbasurface(s) : creatergbsurface(s);
             break;
+        default:
+            // anything else, e.g. 16 bits per channel PNGs, which SDL3_image no longer reduces to 8 bits
+            return SDL_ISPIXELFORMAT_ALPHA(s->format) ? creatergbasurface(s) : creatergbsurface(s);
     }
     return s;
 }
@@ -1527,14 +1554,13 @@ SDL_Surface *loadsurface(const char *name)
         stream *z = openzipfile(newname, "rb");
         if(z)
         {
-            SDL_RWops *rw = z->rwops();
+            SDL_IOStream *rw = z->sdlio();
             if(rw)
             {
                 const char *ext = exts[i];
                 if(!i) ext = strrchr(name, '.');
                 if(ext) ext++;
-                s = IMG_LoadTyped_RW(rw, 0, ext);
-                SDL_FreeRW(rw);
+                s = IMG_LoadTyped_IO(rw, true, ext);
             }
             delete z;
         }
@@ -1638,9 +1664,9 @@ static bool texturedata(ImageData &d, const char *tname, bool msg = true, int *c
         }
         else s = loadsurface(file);
         if(!s) { if(msg) conoutf(CON_ERROR, "could not load texture %s", file); return false; }
-        int bpp = s->format->BitsPerPixel;
-        if(bpp%8 || !texformat(bpp/8)) { SDL_FreeSurface(s); conoutf(CON_ERROR, "texture must be 8, 16, 24, or 32 bpp: %s", file); return false; }
-        if(max(s->w, s->h) > (1<<12)) { SDL_FreeSurface(s); conoutf(CON_ERROR, "texture size exceeded %dx%d pixels: %s", 1<<12, 1<<12, file); return false; }
+        int bpp = SDL_BITSPERPIXEL(s->format);
+        if(bpp%8 || !texformat(bpp/8)) { SDL_DestroySurface(s); conoutf(CON_ERROR, "texture must be 8, 16, 24, or 32 bpp: %s", file); return false; }
+        if(max(s->w, s->h) > (1<<12)) { SDL_DestroySurface(s); conoutf(CON_ERROR, "texture size exceeded %dx%d pixels: %s", 1<<12, 1<<12, file); return false; }
         d.wrap(s);
     }
 
@@ -3201,14 +3227,14 @@ void genenvmaps()
 {
     if(envmaps.empty()) return;
     renderprogress(0, "generating environment maps...");
-    int lastprogress = SDL_GetTicks();
+    int lastprogress = int(SDL_GetTicks());
     gl_setupframe(true);
     loopv(envmaps)
     {
         envmap &em = envmaps[i];
         em.tex = genenvmap(em.o, em.size ? min(em.size, envmapsize) : envmapsize, em.blur, em.radius < 0);
         if(renderedframe) continue;
-        int millis = SDL_GetTicks();
+        int millis = int(SDL_GetTicks());
         if(millis - lastprogress >= 250)
         {
             renderprogress(float(i+1)/envmaps.length(), "generating environment maps...", true);
@@ -3972,18 +3998,12 @@ void saveimage(const char *filename, int format, ImageData &image, bool flip = f
             if(f)
             {
                 switch(format) {
-                    case IMG_JPG:
-#if SDL_IMAGE_VERSION_ATLEAST(2, 0, 2)
-                        IMG_SaveJPG_RW(s, f->rwops(), 1, screenshotquality);
-#else
-                        conoutf(CON_ERROR, "JPG screenshot support requires SDL_image 2.0.2");
-#endif
-                        break;
-                    default: SDL_SaveBMP_RW(s, f->rwops(), 1); break;
+                    case IMG_JPG: if(SDL_IOStream *io = f->sdlio()) IMG_SaveJPG_IO(s, io, true, screenshotquality); break;
+                    default: if(SDL_IOStream *io = f->sdlio()) SDL_SaveBMP_IO(s, io, true); break;
                 }
                 delete f;
             }
-            SDL_FreeSurface(s);
+            SDL_DestroySurface(s);
             break;
         }
     }

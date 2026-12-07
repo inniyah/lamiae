@@ -63,13 +63,13 @@ endif()
 # Dependencies
 # ---------------------------------------------------------------------------
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
-pkg_check_modules(SDL2_IMAGE REQUIRED IMPORTED_TARGET SDL2_image)
-pkg_check_modules(SDL2_MIXER REQUIRED IMPORTED_TARGET SDL2_mixer)
+# SDL3_mixer needs SDL 3.4
+pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3>=3.4.0)
+pkg_check_modules(SDL3_IMAGE REQUIRED IMPORTED_TARGET sdl3-image>=3.2.0)
+pkg_check_modules(SDL3_MIXER REQUIRED IMPORTED_TARGET sdl3-mixer>=3.2.0)
 find_package(ZLIB REQUIRED)
 set(OpenGL_GL_PREFERENCE GLVND)
 find_package(OpenGL REQUIRED)
-find_package(X11 REQUIRED)
 
 set(LAMIAE_PLATFORM_LIBS "")
 if(LAMIAE_PLATFORM STREQUAL "unix")
@@ -148,7 +148,7 @@ foreach(flag -Wlogical-op -Wduplicated-cond -Wduplicated-branches -Wno-cast-func
 endforeach()
 target_link_libraries(lamiae_common INTERFACE
     lamiae_enet
-    PkgConfig::SDL2 PkgConfig::SDL2_IMAGE PkgConfig::SDL2_MIXER
+    PkgConfig::SDL3 PkgConfig::SDL3_IMAGE PkgConfig::SDL3_MIXER
 )
 
 # ---------------------------------------------------------------------------
@@ -207,7 +207,7 @@ add_executable(lamiae
 )
 target_link_libraries(lamiae PRIVATE
     lamiae_common
-    ZLIB::ZLIB OpenGL::GL X11::X11
+    ZLIB::ZLIB OpenGL::GL
     ${LAMIAE_PLATFORM_LIBS}
 )
 

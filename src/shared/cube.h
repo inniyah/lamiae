@@ -38,13 +38,13 @@
 
 #ifndef STANDALONE
   #ifdef __APPLE__
-    #include "SDL.h"
+    #include <SDL3/SDL.h>
     #define GL_GLEXT_LEGACY
     #define __glext_h_
     #include <OpenGL/gl.h>
   #else
-    #include <SDL.h>
-    #include <SDL_opengl.h>
+    #include <SDL3/SDL.h>
+    #include <SDL3/SDL_opengl.h>
   #endif
 #endif
 

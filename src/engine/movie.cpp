@@ -8,7 +8,9 @@
 //   kino - ok
 
 #include "engine.h"
-#include "SDL_mixer.h"
+#include <SDL3_mixer/SDL_mixer.h>
+
+extern MIX_Mixer *getmixer(); // sound.cpp
 
 VAR(dbgmovie, 0, 0, 1);
 
@@ -43,7 +45,7 @@ struct aviwriter
     string filename;
 
     int soundfrequency, soundchannels;
-    Uint16 soundformat;
+    SDL_AudioFormat soundformat; // always SDL_AUDIO_S16LE: soundencoder converts the mixer's floats
 
     vector<aviindexentry> index;
     vector<avisegmentinfo> segments;
@@ -174,7 +176,7 @@ struct aviwriter
         DELETEP(f);
     }
 
-    aviwriter(const char *name, uint w, uint h, uint fps, bool sound) : f(NULL), yuv(NULL), videoframes(0), totalsize(0), videow(w&~1), videoh(h&~1), videofps(fps), soundfrequency(0),soundchannels(0),soundformat(0)
+    aviwriter(const char *name, uint w, uint h, uint fps, bool sound) : f(NULL), yuv(NULL), videoframes(0), totalsize(0), videow(w&~1), videoh(h&~1), videofps(fps), soundfrequency(0),soundchannels(0),soundformat(SDL_AUDIO_S16LE)
     {
         copystring(filename, moviedir);
         if(moviedir[0])
@@ -190,21 +192,12 @@ struct aviwriter
         if(!strrchr(filename, '.')) concatstring(filename, ".avi");
 
         extern bool nosound; // sound.cpp
-        if(sound && !nosound)
+        SDL_AudioSpec spec;
+        if(sound && !nosound && getmixer() && MIX_GetMixerFormat(getmixer(), &spec))
         {
-            Mix_QuerySpec(&soundfrequency, &soundformat, &soundchannels);
-            const char *desc;
-            switch(soundformat)
-            {
-                case AUDIO_U8:     desc = "u8"; break;
-                case AUDIO_S8:     desc = "s8"; break;
-                case AUDIO_U16LSB: desc = "u16l"; break;
-                case AUDIO_U16MSB: desc = "u16b"; break;
-                case AUDIO_S16LSB: desc = "s16l"; break;
-                case AUDIO_S16MSB: desc = "s16b"; break;
-                default:           desc = "unkn";
-            }
-            if(dbgmovie) conoutf(CON_DEBUG, "soundspec: %dhz %s x %d", soundfrequency, desc, soundchannels);
+            soundfrequency = spec.freq;
+            soundchannels = spec.channels;
+            if(dbgmovie) conoutf(CON_DEBUG, "soundspec: %dhz s16l x %d", soundfrequency, soundchannels);
         }
     }
 
@@ -321,7 +314,7 @@ struct aviwriter
 
         if(soundfrequency > 0)
         {
-            const int bps = (soundformat==AUDIO_U8 || soundformat == AUDIO_S8) ? 1 : 2;
+            const int bps = SDL_AUDIO_BYTESIZE(soundformat);
 
             listchunk("LIST", "strl");
 
@@ -587,34 +580,7 @@ struct aviwriter
 
     bool writesound(uchar *data, uint framesize, uint frame)
     {
-        // do conversion in-place to little endian format
-        // note that xoring by half the range yields the same bit pattern as subtracting the range regardless of signedness
-        // ... so can toggle signedness just by xoring the high byte with 0x80
-        switch(soundformat)
-        {
-            case AUDIO_U8:
-                for(uchar *dst = data, *end = &data[framesize]; dst < end; dst++) *dst ^= 0x80;
-                break;
-            case AUDIO_S8:
-                break;
-            case AUDIO_U16LSB:
-                for(uchar *dst = &data[1], *end = &data[framesize]; dst < end; dst += 2) *dst ^= 0x80;
-                break;
-            case AUDIO_U16MSB:
-                for(ushort *dst = (ushort *)data, *end = (ushort *)&data[framesize]; dst < end; dst++)
-#if SDL_BYTEORDER == SDL_BIG_ENDIAN
-                    *dst = endianswap(*dst) ^ 0x0080;
-#else
-                    *dst = endianswap(*dst) ^ 0x8000;
-#endif
-                break;
-            case AUDIO_S16LSB:
-                break;
-            case AUDIO_S16MSB:
-                endianswap((short *)data, framesize/2);
-                break;
-        }
-
+        // data is already 16 bit signed little endian, as AVI wants it
         if(totalsize - segments.last().offset + framesize > 1000*1000*1000 && !nextsegment()) return false;
 
         addindex(frame, 1, framesize);
@@ -792,10 +758,30 @@ namespace recorder
             memcpy(sound, stream, len);
         }
 
+        // the mixer gives float samples; store them as 16 bit signed little endian
+        void loadfloat(const float *pcm, int samples, uint fnum)
+        {
+            uint len = uint(samples)*2;
+            if(len > maxsize)
+            {
+                DELETEA(sound);
+                sound = new uchar[len];
+                maxsize = len;
+            }
+            size = len;
+            frame = fnum;
+            loopi(samples)
+            {
+                int v = int(clamp(pcm[i], -1.0f, 1.0f)*32767.0f);
+                sound[2*i] = uchar(v&0xFF);
+                sound[2*i+1] = uchar((v>>8)&0xFF);
+            }
+        }
+
         void cleanup() { DELETEA(sound); maxsize = 0; }
     };
     static queue<soundbuffer, MAXSOUNDBUFFERS> soundbuffers;
-    static SDL_mutex *soundlock = NULL;
+    static SDL_Mutex *soundlock = NULL;
 
     enum { MAXVIDEOBUFFERS = 2 }; // double buffer
     struct videobuffer
@@ -827,8 +813,8 @@ namespace recorder
     static GLuint encodefb = 0, encoderb = 0;
 
     static SDL_Thread *thread = NULL;
-    static SDL_mutex *videolock = NULL;
-    static SDL_cond *shouldencode = NULL, *shouldread = NULL;
+    static SDL_Mutex *videolock = NULL;
+    static SDL_Condition *shouldencode = NULL, *shouldread = NULL;
 
     bool isrecording() { return file != NULL; }
 
@@ -848,8 +834,8 @@ namespace recorder
         {
             SDL_LockMutex(videolock);
             for(; numvid > 0; numvid--) videobuffers.remove();
-            SDL_CondSignal(shouldread);
-            while(videobuffers.empty() && state == REC_OK) SDL_CondWait(shouldencode, videolock);
+            SDL_SignalCondition(shouldread);
+            while(videobuffers.empty() && state == REC_OK) SDL_WaitCondition(shouldencode, videolock);
             if(state != REC_OK) { SDL_UnlockMutex(videolock); break; }
             videobuffer &m = videobuffers.removing();
             numvid++;
@@ -891,7 +877,7 @@ namespace recorder
         return 0;
     }
 
-    void soundencoder(void *udata, Uint8 *stream, int len) // callback occurs on a separate thread
+    void SDLCALL soundencoder(void *udata, MIX_Mixer *mixer, const SDL_AudioSpec *spec, float *pcm, int samples) // callback occurs on a separate thread
     {
         SDL_LockMutex(soundlock);
         if(soundbuffers.full())
@@ -902,7 +888,7 @@ namespace recorder
         {
             uint nextframe = (max(gettime() - starttime, 0)*file->videofps)/1000;
             soundbuffer &s = soundbuffers.add();
-            s.load((uchar *)stream, len, nextframe);
+            s.loadfloat(pcm, samples, nextframe);
         }
         SDL_UnlockMutex(soundlock);
     }
@@ -951,10 +937,10 @@ namespace recorder
 
         soundlock = SDL_CreateMutex();
         videolock = SDL_CreateMutex();
-        shouldencode = SDL_CreateCond();
-        shouldread = SDL_CreateCond();
+        shouldencode = SDL_CreateCondition();
+        shouldread = SDL_CreateCondition();
         thread = SDL_CreateThread(videoencoder, "video encoder", NULL);
-        if(file->soundfrequency > 0) Mix_SetPostMix(soundencoder, NULL);
+        if(file->soundfrequency > 0) MIX_SetPostMixCallback(getmixer(), soundencoder, NULL);
     }
 
     void cleanup()
@@ -970,10 +956,10 @@ namespace recorder
     {
         if(!file) return;
         if(state == REC_OK) state = REC_USERHALT;
-        if(file->soundfrequency > 0) Mix_SetPostMix(NULL, NULL);
+        if(file->soundfrequency > 0 && getmixer()) MIX_SetPostMixCallback(getmixer(), NULL, NULL);
 
         SDL_LockMutex(videolock); // wakeup thread enough to kill it
-        SDL_CondSignal(shouldencode);
+        SDL_SignalCondition(shouldencode);
         SDL_UnlockMutex(videolock);
 
         SDL_WaitThread(thread, NULL); // block until thread is finished
@@ -985,8 +971,8 @@ namespace recorder
 
         SDL_DestroyMutex(soundlock);
         SDL_DestroyMutex(videolock);
-        SDL_DestroyCond(shouldencode);
-        SDL_DestroyCond(shouldread);
+        SDL_DestroyCondition(shouldencode);
+        SDL_DestroyCondition(shouldread);
 
         soundlock = videolock = NULL;
         shouldencode = shouldread = NULL;
@@ -1105,7 +1091,7 @@ namespace recorder
             return false;
         }
         SDL_LockMutex(videolock);
-        if(moviesync && videobuffers.full()) SDL_CondWait(shouldread, videolock);
+        if(moviesync && videobuffers.full()) SDL_WaitCondition(shouldread, videolock);
         uint nextframe = (max(gettime() - starttime, 0)*file->videofps)/1000;
         if(!videobuffers.full() && (lastframe == ~0U || nextframe > lastframe))
         {
@@ -1115,7 +1101,7 @@ namespace recorder
             SDL_LockMutex(videolock);
             lastframe = nextframe;
             videobuffers.add();
-            SDL_CondSignal(shouldencode);
+            SDL_SignalCondition(shouldencode);
         }
         SDL_UnlockMutex(videolock);
         return true;

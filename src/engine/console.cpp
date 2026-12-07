@@ -491,9 +491,9 @@ bool consolekey(int code, bool isdown)
     if(commandmillis < 0) return false;
 
     #ifdef __APPLE__
-        #define MOD_KEYS (KMOD_LGUI|KMOD_RGUI)
+        #define MOD_KEYS (SDL_KMOD_LGUI|SDL_KMOD_RGUI)
     #else
-        #define MOD_KEYS (KMOD_LCTRL|KMOD_RCTRL)
+        #define MOD_KEYS (SDL_KMOD_LCTRL|SDL_KMOD_RCTRL)
     #endif
 
     if(isdown)
@@ -559,7 +559,7 @@ bool consolekey(int code, bool isdown)
                 }
                 break;
 
-            case SDLK_v:
+            case SDLK_V:
                 if(SDL_GetModState()&MOD_KEYS) pasteconsole();
                 break;
         }
@@ -611,12 +611,12 @@ void processkey(int code, bool isdown, int modstate)
     }
     keym *haskey = keyms.access(code);
     if(haskey && haskey->pressed) execbind(*haskey, isdown); // allow pressed keys to release
-    else if(modstate&KMOD_GUI) return;
+    else if(modstate&SDL_KMOD_GUI) return;
     else if(!UI::keypress(code, isdown)) // 3D GUI mouse button intercept
     {
         if(!consolekey(code, isdown))
         {
-            if(modstate&KMOD_GUI) return;
+            if(modstate&SDL_KMOD_GUI) return;
             if(haskey) execbind(*haskey, isdown);
         }
     }
