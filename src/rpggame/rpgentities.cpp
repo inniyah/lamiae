@@ -725,12 +725,14 @@ namespace entities
 		memcpy(buf, e.id, 64);
 	}
 
-	void readent(entity &ent, char *buf, int ver)
+	void readent(entity &ent, char *buf, int len, int ver)
 	{
 		rpgentity &e = *((rpgentity *) &ent);
 		if(game::mapgameversion >= 2)
 		{
-			memcpy(e.id, buf, 64);
+			// the map may give less than the 64 bytes we save, and the name may not be terminated
+			memset(e.id, 0, sizeof(e.id));
+			if(buf && len > 0) memcpy(e.id, buf, min(len, int(sizeof(e.id))-1));
 		}
 		else if(e.type >= CRITTER && e.type <= TRIGGER)
 		{

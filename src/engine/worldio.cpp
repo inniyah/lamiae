@@ -338,6 +338,8 @@ void loadc(stream *f, cube &c, const ivec &co, int size, bool &failed)
     switch(octsav&0x7)
     {
         case OCTSAV_CHILDREN:
+            // the smallest cube has size 1; deeper children would recurse until the file ran out (or the stack)
+            if(size <= 1) { failed = true; return; }
             c.children = loadchildren(f, co, size>>1, failed);
             return;
 
@@ -380,6 +382,13 @@ void loadc(stream *f, cube &c, const ivec &co, int size, bool &failed)
             else f->read(&surf, sizeof(surf));
             int vertmask = surf.verts, numverts = surf.totalverts();
             if(!numverts) { surf.verts = 0; continue; }
+            // a face is a polygon of at least 3 vertices, and all faces share the totalverts read above
+            if(numverts < 3 || offset + numverts > totalverts)
+            {
+                memset(c.ext->surfaces, 0, sizeof(c.ext->surfaces));
+                failed = true;
+                return;
+            }
             surf.verts = offset;
             vertinfo *verts = c.ext->verts() + offset;
             offset += numverts;
@@ -387,6 +396,13 @@ void loadc(stream *f, cube &c, const ivec &co, int size, bool &failed)
             int layerverts = surf.numverts&MAXFACEVERTS, dim = dimension(i), vc = C[dim], vr = R[dim], bias = 0;
             genfaceverts(c, i, v);
             bool hasxyz = (vertmask&0x04)!=0, hasuv = mapversion <= 3 && (vertmask&0x40)!=0, hasnorm = (vertmask&0x80)!=0;
+            // as savec() writes them: only merged faces store their vertices, and only they can have more than 4
+            if(layerverts > 4 && (!hasxyz || !(c.merged&(1<<i))))
+            {
+                memset(c.ext->surfaces, 0, sizeof(c.ext->surfaces));
+                failed = true;
+                return;
+            }
             if(hasxyz)
             {
                 ivec e1, e2, e3;
@@ -971,6 +987,16 @@ bool save_world(const char *mname, bool nolms, bool octa)
     return true;
 }
 
+// true if f is a number no bigger than limit; NaN and infinities are told apart by their bits, because
+// with -ffast-math the compiler may assume they don't exist and drop isfinite() or comparisons with them
+static inline bool sanefloat(float f, float limit)
+{
+    uint bits;
+    memcpy(&bits, &f, sizeof(bits));
+    if((bits&0x7F800000) == 0x7F800000) return false;
+    return f >= -limit && f <= limit;
+}
+
 static void readmapvars(stream *f, int numvars)
 {
     renderprogress(0, "loading vars...");
@@ -1074,6 +1100,9 @@ bool read_octaworld(stream *f, mapheader &hdr, octaheader &ohdr)
         e.o.x = f->getlil<float>();
         e.o.y = f->getlil<float>();
         e.o.z = f->getlil<float>();
+        // NaN, infinite or absurdly far positions (the biggest world is 2^16) break the code that turns
+        // positions into integers, e.g. physics when spawning there: put the entity just outside the world
+        if(!sanefloat(e.o.x, 1<<20) || !sanefloat(e.o.y, 1<<20) || !sanefloat(e.o.z, 1<<20)) e.o = vec(-1, -1, -1);
 
         loopj(5)
             e.attr.add(f->getlil<short>());
@@ -1087,8 +1116,8 @@ bool read_octaworld(stream *f, mapheader &hdr, octaheader &ohdr)
 
         if(samegame)
         {
-            if(eif > 0) f->read(ebuf, eif);
-            entities::readent(e, ebuf, mapversion);
+            int elen = eif > 0 ? int(f->read(ebuf, eif)) : 0;
+            entities::readent(e, ebuf, elen, mapversion);
         }
         else
         {
@@ -1187,6 +1216,9 @@ bool read_tessworld(stream *f, mapheader &hdr)
         e.o.x = f->getlil<float>();
         e.o.y = f->getlil<float>();
         e.o.z = f->getlil<float>();
+        // NaN, infinite or absurdly far positions (the biggest world is 2^16) break the code that turns
+        // positions into integers, e.g. physics when spawning there: put the entity just outside the world
+        if(!sanefloat(e.o.x, 1<<20) || !sanefloat(e.o.y, 1<<20) || !sanefloat(e.o.z, 1<<20)) e.o = vec(-1, -1, -1);
 
         loopj(5)
             e.attr.add(f->getlil<short>());
@@ -1200,8 +1232,8 @@ bool read_tessworld(stream *f, mapheader &hdr)
 
         if(samegame)
         {
-            if(eif > 0) f->read(ebuf, eif);
-            entities::readent(e, ebuf, mapversion);
+            int elen = eif > 0 ? int(f->read(ebuf, eif)) : 0;
+            entities::readent(e, ebuf, elen, mapversion);
         }
         else
         {
@@ -1286,6 +1318,9 @@ bool read_lamiaeworld(stream *f, mapheader &hdr)
         e.o.x = f->getlil<float>();
         e.o.y = f->getlil<float>();
         e.o.z = f->getlil<float>();
+        // NaN, infinite or absurdly far positions (the biggest world is 2^16) break the code that turns
+        // positions into integers, e.g. physics when spawning there: put the entity just outside the world
+        if(!sanefloat(e.o.x, 1<<20) || !sanefloat(e.o.y, 1<<20) || !sanefloat(e.o.z, 1<<20)) e.o = vec(-1, -1, -1);
 
         uchar numattrs = f->getchar();
         loopj(numattrs)
@@ -1298,8 +1333,8 @@ bool read_lamiaeworld(stream *f, mapheader &hdr)
         fixent(e, hdr.version);
         if(samegame)
         {
-            if(eif > 0) f->read(ebuf, eif);
-            entities::readent(e, ebuf, mapversion);
+            int elen = eif > 0 ? int(f->read(ebuf, eif)) : 0;
+            entities::readent(e, ebuf, elen, mapversion);
         }
         else
         {

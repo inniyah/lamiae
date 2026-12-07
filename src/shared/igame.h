@@ -10,7 +10,7 @@ namespace entities
     extern void saveextrainfo(entity &e, char *buf);
     extern void loadextrainfo(entity &e, char *buf);
     extern void writeent(entity &e, char *buf);
-    extern void readent(entity &e, char *buf, int ver);
+    extern void readent(entity &e, char *buf, int len, int ver); // buf holds len bytes of game data read from the map
     extern float dropheight(entity &e);
     extern void fixentity(extentity &e);
     extern void entradius(extentity &e, bool &color);
