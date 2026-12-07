@@ -1,0 +1,660 @@
+"""Read, edit and write Lamiae maps (.ogz) from Python.
+
+    import lamiaemap as lm
+
+    m = lm.Map.load("games/default/maps/village.ogz")
+    print(m.worldsize, len(m.entities), m.vars.get("sunlight"))
+
+    m.fill((0, 448, 128), (1024, 576, 144), tex=3)        # a solid box
+    m.carve((320, 0, 96), (384, 1024, 128))                # an empty one
+    m.set_material((320, 0, 96), (384, 1024, 112), lm.MAT_WATER)
+    m.add_entity("item", (312, 512, 176), [0, 1], name="coin")
+    m.save("games/default/maps/village2.ogz")
+
+Two layers:
+
+* A faithful one. Loading and saving a map gives back the same bytes:
+  header, world variables, entities, texture slot settings, the octree with
+  its precomputed surfaces, and the precalculated visibility (PVS) and
+  texture blending kept as they were. Lamiae maps (MLAM version 4) and
+  Tesseract maps (TMAP version 1) are supported, each saved in its own
+  format; to turn a Tesseract map into a Lamiae one, load it in the engine
+  and run /savemap.
+
+* An editing one: fill, carve, set_material and set_texture work on boxes,
+  splitting cubes as needed; entities and world variables are plain Python
+  objects. Editing geometry drops the precomputed surfaces and the PVS when
+  saving, since they would no longer match; the engine rebuilds what it
+  needs on load. Running /remip and /savemap in the engine afterwards merges
+  faces again for faster rendering, and /pvs recomputes visibility.
+
+  Cubes deformed in the editor (slopes, corners) are kept as they are, but
+  an edit can't cut through one: edit it as a whole or leave it alone.
+
+Texts (variable names and values, entity names) are read and written one
+byte per character (latin-1), like the engine's own encoding, so that any
+map comes back unchanged.
+
+Coordinates are world units, as in the engine: the world is a cube of
+worldsize units per side (a power of two between 1024 and 65536), and the
+octree splits it in halves down to cubes of size 1. Boxes go from lo
+(included) to hi (excluded); edits are cheapest when they line up with the
+grid of the size you work at, as in the editor.
+"""
+
+import gzip
+import struct
+
+__all__ = [
+    "Map", "Cube", "Entity", "MapError",
+    "MAT_AIR", "MAT_WATER", "MAT_LAVA", "MAT_GLASS", "MAT_NOCLIP", "MAT_CLIP",
+    "MAT_GAMECLIP", "MAT_DEATH", "MAT_NOGI", "MAT_ALPHA",
+    "ENTITY_TYPES", "DEFAULT_SKY", "DEFAULT_GEOM",
+]
+
+# materials (src/shared/iengine.h); volume, clip and flag materials combine with |
+MAT_AIR = 0
+MAT_WATER = 1 << 2
+MAT_LAVA = 2 << 2
+MAT_GLASS = 3 << 2
+MAT_NOCLIP = 1 << 5
+MAT_CLIP = 2 << 5
+MAT_GAMECLIP = 3 << 5
+MAT_DEATH = 1 << 8
+MAT_NOGI = 2 << 8
+MAT_ALPHA = 4 << 8
+
+# texture slots every map has (src/engine/world.h)
+DEFAULT_SKY = 0
+DEFAULT_GEOM = 1
+
+# entity types of the engine and of the RPG module (src/rpggame/rpggame.h)
+ENTITY_TYPES = {
+    "empty": 0, "light": 1, "mapmodel": 2, "playerstart": 3, "envmap": 4,
+    "particles": 5, "sound": 6, "spotlight": 7, "decal": 8,
+    "teledest": 9, "jumppad": 10, "checkpoint": 11, "spawn": 12,
+    "location": 13, "reserved": 14, "blip": 15, "camera": 16,
+    "platformroute": 17, "critter": 18, "item": 19, "obstacle": 20,
+    "container": 21, "platform": 22, "trigger": 23, "areatrigger": 24,
+}
+ENTITY_NAMES = {v: k for k, v in ENTITY_TYPES.items()}
+
+# faces of a cube, in the engine's order
+FACE_NAMES = ("-x", "+x", "-y", "+y", "-z", "+z")
+
+LAMIAE_VERSION = 4
+TESSERACT_VERSION = 1
+
+_EMPTY, _SOLID, _NORMAL = 1, 2, 3
+_CHILDREN = 0
+_ID_VAR, _ID_FVAR, _ID_SVAR = 0, 1, 2
+_VSLOT_SHPARAM, _VSLOT_SCALE, _VSLOT_ROTATION, _VSLOT_OFFSET, _VSLOT_SCROLL, \
+    _VSLOT_LAYER, _VSLOT_ALPHA, _VSLOT_COLOR, _VSLOT_RESERVED, _VSLOT_REFRACT, \
+    _VSLOT_DETAIL = range(11)
+_RPG_NAME_SIZE = 64
+
+
+class MapError(Exception):
+    """The file is not a map this module can read, or an edit can't be made."""
+
+
+class _Reader:
+    def __init__(self, data):
+        self.data = data
+        self.pos = 0
+
+    def take(self, n):
+        if n < 0 or self.pos + n > len(self.data):
+            raise MapError("the map ends too early (wanted %d bytes at offset %d)" % (n, self.pos))
+        b = self.data[self.pos:self.pos + n]
+        self.pos += n
+        return b
+
+    def unpack(self, fmt):
+        size = struct.calcsize(fmt)
+        vals = struct.unpack_from(fmt, self.take(size))
+        return vals if len(vals) > 1 else vals[0]
+
+    def byte(self):
+        return self.take(1)[0]
+
+    def array(self, code, n):
+        """n values of one struct code, always as a list"""
+        return list(struct.unpack_from("<%d%s" % (n, code), self.take(n * struct.calcsize(code)))) if n else []
+
+
+class Cube:
+    """One node of the octree.
+
+    A node either has 8 children (children is a list, in the engine's order:
+    x varies fastest, then y, then z) or is a leaf. A leaf is empty, solid,
+    or deformed ("normal", with 12 bytes of edges: three per axis, each
+    byte two 4-bit corner heights), and has 6 face textures (indices of
+    texture slots, faces in FACE_NAMES order) and a material.
+    merged and surfaces hold the engine's precomputed faces, kept verbatim.
+    """
+
+    __slots__ = ("children", "kind", "edges", "tex", "material", "merged", "surfaces", "rawflags")
+
+    def __init__(self, kind=_EMPTY, tex=None, material=MAT_AIR):
+        self.children = None
+        self.kind = kind
+        self.edges = None
+        self.tex = list(tex) if tex is not None else [DEFAULT_GEOM] * 6
+        self.material = material
+        self.merged = None
+        self.surfaces = None
+        self.rawflags = None  # the flags byte as read, kept while it still matches
+
+    @property
+    def is_leaf(self):
+        return self.children is None
+
+    @property
+    def is_empty(self):
+        return self.children is None and self.kind == _EMPTY
+
+    @property
+    def is_solid(self):
+        return self.children is None and self.kind == _SOLID
+
+    @property
+    def is_deformed(self):
+        return self.children is None and self.kind == _NORMAL
+
+    def copy_leaf(self):
+        c = Cube(self.kind, self.tex, self.material)
+        c.edges = self.edges
+        return c
+
+    def __repr__(self):
+        if self.children is not None:
+            return "Cube(children)"
+        kind = {_EMPTY: "empty", _SOLID: "solid", _NORMAL: "deformed"}[self.kind]
+        return "Cube(%s, tex=%s, material=%d)" % (kind, self.tex, self.material)
+
+
+class Entity:
+    """A map entity: type, position, integer attributes and the game's extra
+    bytes (for the RPG, the name of the definition it spawns)."""
+
+    __slots__ = ("type", "pos", "attrs", "extra", "reserved")
+
+    def __init__(self, type, pos, attrs=(), extra=b"", reserved=0):
+        self.type = ENTITY_TYPES[type] if isinstance(type, str) else int(type)
+        self.pos = tuple(float(v) for v in pos)
+        self.attrs = [int(a) for a in attrs]
+        self.extra = bytes(extra)
+        self.reserved = reserved  # only Tesseract maps store it
+
+    @property
+    def type_name(self):
+        return ENTITY_NAMES.get(self.type, str(self.type))
+
+    @property
+    def name(self):
+        """The RPG definition the entity spawns ("guide", "coin"...)."""
+        return self.extra.split(b"\0", 1)[0].decode("latin-1")
+
+    @name.setter
+    def name(self, value):
+        raw = value.encode("latin-1")
+        if len(raw) >= _RPG_NAME_SIZE:
+            raise MapError("entity name %r is longer than %d bytes" % (value, _RPG_NAME_SIZE - 1))
+        size = max(len(self.extra), _RPG_NAME_SIZE)
+        self.extra = raw.ljust(size, b"\0")
+
+    def __repr__(self):
+        extra = ", name=%r" % self.name if self.name else ""
+        return "Entity(%s, %s, %s%s)" % (self.type_name, self.pos, self.attrs, extra)
+
+
+class Map:
+    """A whole map. Build one with Map.load() or Map.new()."""
+
+    def __init__(self):
+        self.magic = b"MLAM"
+        self.version = LAMIAE_VERSION
+        self.worldsize = 1024
+        self.vars = {}          # world variables: int, float or str values
+        self.gametype = "rpg"
+        self.extra_entity_size = _RPG_NAME_SIZE
+        self.gamedata = bytes([2])  # the RPG's map data: its entity format version
+        self.texmru = []        # the editor's recently used textures
+        self.entities = []
+        self.vslots = []        # texture slot settings, verbatim
+        self.numvslots = 0
+        self.root = [Cube() for _ in range(8)]
+        self.numpvs = 0
+        self.pvs = b""
+        self.blendmap = 0
+        self.blenddata = b""
+        self.geometry_changed = False
+
+    # ---------------------------------------------------------- loading
+
+    @classmethod
+    def new(cls, worldsize=1024, gametype="rpg"):
+        """An empty world of the given size, all air."""
+        if worldsize < 1 << 10 or worldsize > 1 << 16 or worldsize & (worldsize - 1):
+            raise MapError("worldsize must be a power of two between 1024 and 65536")
+        m = cls()
+        m.worldsize = worldsize
+        m.gametype = gametype
+        if gametype != "rpg":
+            m.extra_entity_size = 0
+            m.gamedata = b""
+        m.geometry_changed = True
+        return m
+
+    @classmethod
+    def load(cls, path):
+        with open(path, "rb") as f:
+            return cls.from_bytes(gzip.decompress(f.read()))
+
+    @classmethod
+    def from_bytes(cls, data):
+        r = _Reader(data)
+        m = cls()
+        m.magic = r.take(4)
+        if m.magic == b"MLAM":
+            m.version = r.unpack("<i")
+            if m.version != LAMIAE_VERSION:
+                raise MapError("Lamiae map version %d is not supported (only %d); "
+                               "load and save it in the engine first" % (m.version, LAMIAE_VERSION))
+        elif m.magic == b"TMAP":
+            m.version = r.unpack("<i")
+            if m.version != TESSERACT_VERSION:
+                raise MapError("Tesseract map version %d is not supported (only %d)" % (m.version, TESSERACT_VERSION))
+        elif m.magic == b"OCTA":
+            raise MapError("old Cube 2 (OCTA) maps are not supported; load and save it in the engine first")
+        else:
+            raise MapError("not a map: unknown header %r" % m.magic)
+
+        headersize, m.worldsize, numents, m.numpvs, m.blendmap, numvars, m.numvslots = r.unpack("<7i")
+        if headersize != 36:
+            raise MapError("unexpected header size %d" % headersize)
+        if m.worldsize < 1 << 10 or m.worldsize > 1 << 16 or m.worldsize & (m.worldsize - 1):
+            raise MapError("bad world size %d" % m.worldsize)
+        if numents < 0 or numvars < 0 or m.numpvs < 0 or not 0 <= m.numvslots <= 0x10000:
+            raise MapError("bad counts in the header")
+
+        for _ in range(numvars):
+            kind = r.byte()
+            name = r.take(r.unpack("<H")).decode("latin-1")
+            if kind == _ID_VAR:
+                m.vars[name] = r.unpack("<i")
+            elif kind == _ID_FVAR:
+                m.vars[name] = r.unpack("<f")
+            elif kind == _ID_SVAR:
+                m.vars[name] = r.take(r.unpack("<H")).decode("latin-1")
+            else:
+                raise MapError("unknown kind %d of world variable %s" % (kind, name))
+
+        n = r.byte()
+        m.gametype = r.take(n + 1)[:n].decode("latin-1")
+        m.extra_entity_size = r.unpack("<H")
+        m.gamedata = r.take(r.unpack("<H"))
+        m.texmru = r.array("H", r.unpack("<H"))
+
+        tess = m.magic == b"TMAP"
+        for _ in range(numents):
+            pos = r.unpack("<3f")
+            if tess:
+                attrs = r.array("h", 5)
+                etype, reserved = r.byte(), r.byte()
+            else:
+                attrs = r.array("i", r.byte())
+                etype, reserved = r.byte(), 0
+            extra = r.take(m.extra_entity_size)
+            m.entities.append(Entity(etype, pos, attrs, extra, reserved))
+
+        m.vslots = m._read_vslots(r)
+        m.root = m._read_children(r, m.worldsize >> 1)
+
+        if m.numpvs > 0:
+            start = r.pos
+            m._skip_pvs(r)
+            m.pvs = data[start:r.pos]
+        if m.blendmap:
+            m.blenddata = data[r.pos:]
+            r.pos = len(data)
+        if r.pos != len(data):
+            raise MapError("%d unexpected bytes at the end of the map" % (len(data) - r.pos))
+        return m
+
+    def _read_vslots(self, r):
+        entries = []
+        left = self.numvslots
+        while left > 0:
+            changed = r.unpack("<i")
+            if changed < 0:
+                skip = min(-changed, left)
+                entries.append(("skip", -changed))
+                left -= skip
+                continue
+            start = r.pos - 4
+            r.take(4)  # previous slot of the chain
+            if changed & (1 << _VSLOT_SHPARAM):
+                for _ in range(r.unpack("<H")):
+                    r.take(r.unpack("<H"))
+                    r.take(16)
+            sizes = ((_VSLOT_SCALE, 4), (_VSLOT_ROTATION, 4), (_VSLOT_OFFSET, 8), (_VSLOT_SCROLL, 8),
+                     (_VSLOT_LAYER, 4), (_VSLOT_ALPHA, 8), (_VSLOT_COLOR, 12), (_VSLOT_REFRACT, 16),
+                     (_VSLOT_DETAIL, 4))
+            for bit, size in sizes:
+                if changed & (1 << bit):
+                    r.take(size)
+            entries.append(("slot", bytes(r.data[start:r.pos])))
+            left -= 1
+        return entries
+
+    def _read_children(self, r, size):
+        return [self._read_cube(r, size) for _ in range(8)]
+
+    def _read_cube(self, r, size):
+        octsav = r.byte()
+        kind = octsav & 7
+        c = Cube()
+        c.rawflags = octsav
+        if kind == _CHILDREN:
+            if size <= 1:
+                raise MapError("the octree goes deeper than cubes of size 1")
+            c.children = self._read_children(r, size >> 1)
+            return c
+        if kind not in (_EMPTY, _SOLID, _NORMAL):
+            raise MapError("unknown cube kind %d" % kind)
+        c.kind = kind
+        if kind == _NORMAL:
+            c.edges = r.take(12)
+        c.tex = r.array("H", 6)
+        if octsav & 0x40:
+            c.material = r.unpack("<H")
+        if octsav & 0x80:
+            c.merged = r.byte()
+        if octsav & 0x20:
+            start = r.pos
+            surfmask = r.byte()
+            r.byte()  # total vertices
+            for j in range(6):
+                if not surfmask & (1 << j):
+                    continue
+                vertmask, numverts = r.byte(), r.byte()
+                layerverts = numverts & 15
+                if not layerverts:
+                    continue
+                hasxyz, hasnorm = bool(vertmask & 0x04), bool(vertmask & 0x80)
+                if layerverts == 4 and hasxyz and vertmask & 0x01:
+                    r.take(8)
+                    hasxyz = False
+                if hasnorm and vertmask & 0x08:
+                    r.take(2)
+                    hasnorm = False
+                r.take(layerverts * ((4 if hasxyz else 0) + (2 if hasnorm else 0)))
+            c.surfaces = bytes(r.data[start:r.pos])
+        return c
+
+    def _skip_pvs(self, r):
+        totallen = r.unpack("<I")
+        if totallen & 0x80000000:
+            numwaterplanes = r.unpack("<I")
+            for _ in range(numwaterplanes):
+                if r.unpack("<i") < 0:
+                    break
+        r.take(2 * self.numpvs)
+        r.take(totallen & 0x7FFFFFFF)
+
+        # as the engine does: view cells split the world, so no deeper than it
+        def viewcells(depth):
+            leafmask = r.byte()
+            if leafmask != 0xFF and depth <= 0:
+                raise MapError("the visibility data goes deeper than the world")
+            for i in range(8):
+                if leafmask & (1 << i):
+                    r.take(4)
+                else:
+                    viewcells(depth - 1)
+        viewcells(self.worldsize.bit_length() - 1)
+
+    # ---------------------------------------------------------- saving
+
+    def save(self, path):
+        data = self.to_bytes()
+        with open(path, "wb") as f:
+            f.write(gzip.compress(data, mtime=0))
+
+    def to_bytes(self):
+        out = bytearray()
+        put = out.extend
+        tess = self.magic == b"TMAP"
+        if self.geometry_changed:
+            self._drop_surfaces(self.root)
+            numpvs, pvs = 0, b""
+        else:
+            numpvs, pvs = self.numpvs, self.pvs
+
+        put(self.magic)
+        put(struct.pack("<8i", self.version, 36, self.worldsize, len(self.entities),
+                        numpvs, self.blendmap, len(self.vars), self.numvslots))
+
+        for name, value in self.vars.items():
+            raw = name.encode("latin-1")
+            if isinstance(value, bool) or isinstance(value, int):
+                put(bytes([_ID_VAR]) + struct.pack("<H", len(raw)) + raw + struct.pack("<i", int(value)))
+            elif isinstance(value, float):
+                put(bytes([_ID_FVAR]) + struct.pack("<H", len(raw)) + raw + struct.pack("<f", value))
+            else:
+                sraw = str(value).encode("latin-1")
+                put(bytes([_ID_SVAR]) + struct.pack("<H", len(raw)) + raw + struct.pack("<H", len(sraw)) + sraw)
+
+        gt = self.gametype.encode("latin-1")
+        put(bytes([len(gt)]) + gt + b"\0")
+        put(struct.pack("<H", self.extra_entity_size))
+        put(struct.pack("<H", len(self.gamedata)) + bytes(self.gamedata))
+        put(struct.pack("<H", len(self.texmru)) + struct.pack("<%dH" % len(self.texmru), *self.texmru))
+
+        for e in self.entities:
+            put(struct.pack("<3f", *e.pos))
+            if tess:
+                attrs = (list(e.attrs) + [0] * 5)[:5]
+                put(struct.pack("<5h", *attrs) + bytes([e.type, e.reserved]))
+            else:
+                put(bytes([len(e.attrs)]) + struct.pack("<%di" % len(e.attrs), *e.attrs) + bytes([e.type]))
+            extra = e.extra[:self.extra_entity_size].ljust(self.extra_entity_size, b"\0")
+            put(extra)
+
+        for kind, value in self.vslots:
+            put(struct.pack("<i", -value) if kind == "skip" else value)
+
+        self._write_children(out, self.root)
+        put(pvs)
+        if self.blendmap:
+            put(self.blenddata)
+        return bytes(out)
+
+    def _write_children(self, out, cubes):
+        for c in cubes:
+            if c.children is not None:
+                out.append(c.rawflags if c.rawflags is not None and c.rawflags & 7 == _CHILDREN else _CHILDREN)
+                self._write_children(out, c.children)
+                continue
+            flags = c.kind
+            if c.material != MAT_AIR:
+                flags |= 0x40
+            if c.merged is not None:
+                flags |= 0x80
+            if c.surfaces is not None:
+                flags |= 0x20
+            # bits the engine doesn't use survive as long as the rest still matches
+            if c.rawflags is not None and c.rawflags & ~0x18 == flags:
+                flags = c.rawflags
+            out.append(flags)
+            if c.kind == _NORMAL:
+                out.extend(c.edges)
+            out.extend(struct.pack("<6H", *c.tex))
+            if flags & 0x40:
+                out.extend(struct.pack("<H", c.material))
+            if flags & 0x80:
+                out.append(c.merged)
+            if flags & 0x20:
+                out.extend(c.surfaces)
+
+    def _drop_surfaces(self, cubes):
+        for c in cubes:
+            if c.children is not None:
+                self._drop_surfaces(c.children)
+            else:
+                c.merged = None
+                c.surfaces = None
+
+    # ---------------------------------------------------------- reading the world
+
+    def leaves(self):
+        """Every leaf cube as (x, y, z, size, cube)."""
+        stack = [(self.root, 0, 0, 0, self.worldsize >> 1)]
+        while stack:
+            cubes, ox, oy, oz, size = stack.pop()
+            for i, c in enumerate(cubes):
+                x, y, z = ox + (i & 1) * size, oy + ((i >> 1) & 1) * size, oz + ((i >> 2) & 1) * size
+                if c.children is not None:
+                    stack.append((c.children, x, y, z, size >> 1))
+                else:
+                    yield x, y, z, size, c
+
+    def cube_at(self, x, y, z):
+        """The leaf containing the point, as (x, y, z, size, cube); None outside the world."""
+        if not (0 <= x < self.worldsize and 0 <= y < self.worldsize and 0 <= z < self.worldsize):
+            return None
+        cubes, ox, oy, oz, size = self.root, 0, 0, 0, self.worldsize >> 1
+        while True:
+            i = (int(x >= ox + size)) | (int(y >= oy + size) << 1) | (int(z >= oz + size) << 2)
+            ox, oy, oz = ox + (i & 1) * size, oy + ((i >> 1) & 1) * size, oz + ((i >> 2) & 1) * size
+            c = cubes[i]
+            if c.children is None:
+                return ox, oy, oz, size, c
+            cubes, size = c.children, size >> 1
+
+    # ---------------------------------------------------------- editing the world
+
+    def fill(self, lo, hi, tex=DEFAULT_GEOM, material=None):
+        """Make the box solid. tex is one slot for every face, (sides, top),
+        (sides, top, bottom) or six slots in FACE_NAMES order."""
+        texs = _expand_tex(tex)
+
+        def apply(c):
+            c.kind, c.edges, c.tex = _SOLID, None, list(texs)
+            if material is not None:
+                c.material = material
+        self._edit(lo, hi, apply)
+
+    def carve(self, lo, hi, material=None):
+        """Make the box empty (air, unless a material is given)."""
+        def apply(c):
+            c.kind, c.edges = _EMPTY, None
+            if material is not None:
+                c.material = material
+        self._edit(lo, hi, apply)
+
+    def set_material(self, lo, hi, material):
+        """Set the material of the box (MAT_WATER, MAT_DEATH, MAT_CLIP...)."""
+        def apply(c):
+            c.material = material
+        self._edit(lo, hi, apply)
+
+    def set_texture(self, lo, hi, tex, faces=None):
+        """Change face textures in the box: faces is a list of face indices
+        or names ("+z" is the top); every face when left out."""
+        if faces is None:
+            faces = range(6)
+        idx = [FACE_NAMES.index(f) if isinstance(f, str) else int(f) for f in faces]
+
+        def apply(c):
+            for i in idx:
+                c.tex[i] = tex
+        self._edit(lo, hi, apply, keep_shape=True)
+
+    def optimize(self):
+        """Merge groups of 8 identical empty or solid cubes back into one."""
+        def merge(cubes):
+            for c in cubes:
+                if c.children is not None:
+                    merge(c.children)
+                    first = c.children[0]
+                    if all(k.children is None and k.kind in (_EMPTY, _SOLID) and k.kind == first.kind
+                           and k.tex == first.tex and k.material == first.material for k in c.children):
+                        c.children = None
+                        c.kind, c.tex, c.material, c.edges = first.kind, list(first.tex), first.material, None
+                        c.merged = c.surfaces = None
+                        self.geometry_changed = True
+        merge(self.root)
+
+    def _edit(self, lo, hi, apply, keep_shape=False):
+        lo = [int(v) for v in lo]
+        hi = [int(v) for v in hi]
+        if any(h <= l for l, h in zip(lo, hi)):
+            return
+        lo = [max(0, v) for v in lo]
+        hi = [min(self.worldsize, v) for v in hi]
+        self.geometry_changed = True
+
+        def visit(cubes, ox, oy, oz, size):
+            for i, c in enumerate(cubes):
+                x, y, z = ox + (i & 1) * size, oy + ((i >> 1) & 1) * size, oz + ((i >> 2) & 1) * size
+                if x >= hi[0] or y >= hi[1] or z >= hi[2] or x + size <= lo[0] or y + size <= lo[1] or z + size <= lo[2]:
+                    continue
+                inside = x >= lo[0] and y >= lo[1] and z >= lo[2] and \
+                    x + size <= hi[0] and y + size <= hi[1] and z + size <= hi[2]
+                if inside and (c.children is None or not keep_shape):
+                    if c.children is not None:
+                        # the whole node becomes one leaf, like its first leaf
+                        first = c
+                        while first.children is not None:
+                            first = first.children[0]
+                        c.children = None
+                        c.kind, c.tex, c.material, c.edges = first.kind, list(first.tex), first.material, first.edges
+                    c.merged = c.surfaces = None
+                    apply(c)
+                    continue
+                if c.children is None:
+                    if c.kind == _NORMAL:
+                        raise MapError("the box cuts through the deformed cube of size %d at (%d, %d, %d); "
+                                       "edit it as a whole" % (size, x, y, z))
+                    if size <= 1:
+                        continue
+                    c.children = [c.copy_leaf() for _ in range(8)]
+                    c.merged = c.surfaces = None
+                visit(c.children, x, y, z, size >> 1)
+
+        visit(self.root, 0, 0, 0, self.worldsize >> 1)
+
+    # ---------------------------------------------------------- entities
+
+    def add_entity(self, type, pos, attrs=(), name=None):
+        """Add an entity; type is a number or a name from ENTITY_TYPES. name is
+        the RPG definition it spawns (a critter, an item...)."""
+        e = Entity(type, pos, attrs, b"\0" * self.extra_entity_size)
+        if name is not None:
+            if self.extra_entity_size < _RPG_NAME_SIZE:
+                raise MapError("this map's entities have no room for names")
+            e.name = name
+        self.entities.append(e)
+        return e
+
+    def entities_of(self, type):
+        t = ENTITY_TYPES[type] if isinstance(type, str) else type
+        return [e for e in self.entities if e.type == t]
+
+
+def _expand_tex(tex):
+    if isinstance(tex, int):
+        return [tex] * 6
+    tex = list(tex)
+    if len(tex) == 2:
+        side, top = tex
+        return [side, side, side, side, side, top]
+    if len(tex) == 3:
+        side, top, bottom = tex
+        return [side, side, side, side, bottom, top]
+    if len(tex) == 6:
+        return tex
+    raise MapError("tex must be one slot, (sides, top), (sides, top, bottom) or six slots")
