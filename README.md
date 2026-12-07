@@ -56,6 +56,15 @@ the replace the compiler executables with their generic selves i.e if the execut
 * if you want a debug binary instead, use "make -C src -f Makefile.debug install"
 * If you're using BSD, you may need to specify the GNU version of the make utility, commonly known as `gmake`
 
+### Alternative: CMake
+1. Install CMake (3.16 or newer), pkg-config, and the dependencies above (plus zlib, OpenGL and X11 development files)
+2. `cmake -S . -B build`
+3. `cmake --build build -j`
+4. `cmake --install build --strip` (places the binary in bin/unix/, where lamiae.sh expects it)
+
+* Use `-DCMAKE_BUILD_TYPE=Debug` for a debug binary (lamiae64.dbg)
+* Other options: `-DLAMIAE_SYSTEM_ENET=ON` (link the system libenet instead of the bundled copy), `-DLAMIAE_PCH=OFF`, `-DLAMIAE_LTO=OFF`, `-DLAMIAE_BUILD_TESSFONT=ON`
+
 
 ## Macintosh (OS X) UNSUPPORTED
 1. Install Xcode
