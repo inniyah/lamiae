@@ -120,19 +120,3 @@ float rpgitem::getweight()
 	return quantity * weight;
 }
 
-void rpgitem::hit(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul, int flags, vec dir)
-{
-	loopv(weapon->effects)
-	{
-		seffects.add(new victimeffect(attacker, weapon->effects[i], weapon->chargeflags, mul));
-	}
-
-	if(ammo) loopv(ammo->effects)
-	{
-		seffects.add(new victimeffect(attacker, ammo->effects[i], weapon->chargeflags, mul));
-	}
-
-	vel.add(dir.mul(weapon->kickback + (ammo ? ammo->kickback : 0)));
-
-	rpgent::getsignal("hit", false, attacker);
-}

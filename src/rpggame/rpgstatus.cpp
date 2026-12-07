@@ -1,5 +1,24 @@
 #include "rpggame.h"
 
+void rpgent::takeeffects(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul)
+{
+	loopv(weapon->effects)
+		seffects.add(new victimeffect(attacker, weapon->effects[i], weapon->chargeflags, mul));
+
+	if(ammo) loopv(ammo->effects)
+		seffects.add(new victimeffect(attacker, ammo->effects[i], weapon->chargeflags, mul));
+}
+
+void rpgent::hit(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul, int flags, vec dir)
+{
+	takeeffects(attacker, weapon, ammo, mul);
+
+	if(pushable())
+		vel.add(dir.mul(weapon->kickback + (ammo ? ammo->kickback : 0)));
+
+	getsignal("hit", false, attacker);
+}
+
 victimeffect::victimeffect(rpgent *o, inflict *inf, int chargeflags, float mul) : owner(o)
 {
 	group = inf->status;

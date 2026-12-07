@@ -27,23 +27,6 @@ void rpgobstacle::render(int flags)
 	rendermodel(getmdl(), ANIM_MAPMODEL|ANIM_LOOP, vec(o).sub(vec(0, 0, eyeheight)), yaw, pitch, roll, flags | MDL_CULL_DIST | MDL_CULL_OCCLUDED, NULL, NULL, 0, 0, getscale(), col);
 }
 
-void rpgobstacle::hit(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul, int flags, vec dir)
-{
-	loopv(weapon->effects)
-	{
-		seffects.add(new victimeffect(attacker, weapon->effects[i], weapon->chargeflags, mul));
-	}
-
-	if(ammo) loopv(ammo->effects)
-	{
-		seffects.add(new victimeffect(attacker, ammo->effects[i], weapon->chargeflags, mul));
-	}
-
-	vel.add(dir.mul(weapon->kickback + (ammo ? ammo->kickback : 0)));
-
-	getsignal("hit", false, attacker);
-}
-
 void rpgobstacle::init(const char *base)
 {
 	game::loadingrpgobstacle = this;

@@ -902,7 +902,14 @@ struct rpgent : dynent
 	virtual bool dequip(const char *base, int slots = 0) {return false;}
 	virtual void die(rpgent *killer = NULL) {}
 	virtual void revive(bool spawn = true) {}
-	virtual void hit(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul, int flags, vec dir) = 0;
+
+	///being hit by an attack (rpgstatus.cpp)
+	// By default an entity takes on the status effects of the weapon and its
+	// ammo, gets pushed if pushable() says so, and receives the "hit" signal,
+	// which its script may answer. Characters add damage, armour and pain.
+	virtual void hit(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul, int flags, vec dir);
+	virtual bool pushable() const { return false; }
+	void takeeffects(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul);
 
 	///pieces an entity may have; NULL when it doesn't
 	virtual ::inventory *getinventory() { return NULL; }
@@ -1333,7 +1340,7 @@ struct rpgitem : rpgent, item
 	const char *getmdl() const;
 	const char *getname() const;
 	vec blipcol() { return vec(0, .75, 1);}
-	void hit(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul, int flags, vec dir);
+	bool pushable() const { return true; }
 	int type() const {return ENT_ITEM;}
 	void init(const char *base);
 	bool validate();
@@ -1428,7 +1435,7 @@ struct rpgobstacle : rpgent
 
 	///character/AI
 	void die(rpgent *killer = NULL) {}
-	void hit(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul, int flags, vec dir);
+	bool pushable() const { return true; }
 
 
 	rpgobstacle() : mdl(newstring(DEFAULTMODEL)), script(DEFAULTOBSTSCR), colour(1, 1, 1), weight(100), flags(0), lastupdate(0), scale(1) { physent::type = ENT_INANIMATE;}
@@ -1461,7 +1468,6 @@ struct rpgcontainer : rpgent
 
 	///character/AI
 	void die(rpgent *killer = NULL) {}
-	void hit(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul, int flags, vec dir);
 
 	::inventory *getinventory() { return &inventory; }
 
@@ -1506,7 +1512,6 @@ struct rpgplatform : rpgent
 
 	///character/AI
 	void die(rpgent *killer = NULL) {}
-	void hit(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul, int flags, vec dir);
 
 	rpgplatform() : mdl(newstring(DEFAULTMODEL)), script(DEFAULTPLATSCR), colour(1, 1, 1), speed(100), flags(0), scale(1), routes(hashtable<int, vector<int> >(16)), target(-1) {physent::type = ENT_INANIMATE;}
 	~rpgplatform() { delete[] mdl; }
@@ -1541,7 +1546,6 @@ struct rpgtrigger : rpgent
 
 	///character/AI
 	void die(rpgent *killer = NULL) {}
-	void hit(rpgent *attacker, use_weapon *weapon, use_weapon *ammo, float mul, int flags, vec dir);
 
 	rpgtrigger() : mdl(newstring(DEFAULTMODEL)), name(NULL), script(DEFAULTTRIGSCR), colour(1, 1, 1), flags(0), lasttrigger(lastmillis), scale(1) {physent::type = ENT_INANIMATE;}
 	~rpgtrigger()
