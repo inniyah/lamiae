@@ -128,6 +128,15 @@ static bool loadmapheader(stream *f, const char *ogzname, mapheader &hdr, octahe
     }
     else { conoutf(CON_ERROR, "garbage in header or unsupported map format (%4.4s) for %s", hdr.magic, ogzname); return false; }
 
+    // checks shared by every format: the world is a power-of-two octree between 2^10 and 2^16
+    // (the range newmap and shrinkmap/enlargemap allow), and textures index vslots with ushorts
+    if(hdr.worldsize < 1<<10 || hdr.worldsize > 1<<16 || hdr.worldsize&(hdr.worldsize-1) ||
+       hdr.numents < 0 || hdr.numpvs < 0 || hdr.numvars < 0 || hdr.numvslots < 0 || hdr.numvslots > 0x10000)
+    {
+        conoutf(CON_ERROR, "map %s has malformatted header", ogzname);
+        return false;
+    }
+
     return true;
  }
 
@@ -609,7 +618,7 @@ void savevslot(stream *f, VSlot &vs, int prev)
 
 void savevslots(stream *f, int numvslots)
 {
-    if(vslots.empty()) return;
+    if(vslots.empty() || numvslots <= 0) return;
     int *prev = new int[numvslots];
     memset(prev, -1, numvslots*sizeof(int));
     loopi(numvslots)
@@ -686,25 +695,30 @@ void loadvslot(stream *f, VSlot &vs, int changed)
 
 void loadvslots(stream *f, int numvslots)
 {
+    if(numvslots <= 0) return;
     int *prev = new (false) int[numvslots];
     if(!prev) return;
     memset(prev, -1, numvslots*sizeof(int));
+    int total = numvslots;
     while(numvslots > 0)
     {
         int changed = f->getlil<int>();
         if(changed < 0)
         {
-            loopi(-changed) vslots.add(new VSlot(NULL, vslots.length()));
-            numvslots += changed;
+            // a run of unchanged vslots; never create more than the header announced
+            int skip = changed < -numvslots ? numvslots : -changed;
+            loopi(skip) vslots.add(new VSlot(NULL, vslots.length()));
+            numvslots -= skip;
         }
         else
         {
-            prev[vslots.length()] = f->getlil<int>();
+            int index = vslots.length(), previndex = f->getlil<int>();
+            if(index < total) prev[index] = previndex;
             loadvslot(f, *vslots.add(new VSlot(NULL, vslots.length())), changed);
             numvslots--;
         }
     }
-    loopv(vslots) if(vslots.inrange(prev[i])) vslots[prev[i]]->next = vslots[i];
+    loopi(min(total, vslots.length())) if(vslots.inrange(prev[i])) vslots[prev[i]]->next = vslots[i];
     delete[] prev;
 }
 
