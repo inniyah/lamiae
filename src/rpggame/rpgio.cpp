@@ -5,7 +5,8 @@ extern bool reloadtexture(const char *name); //texture.cpp
 namespace rpgio
 {
 	// 52: characters store movespeed, jumpspeed and movestats
-	#define SAVE_VERSION 52
+	// 53: game rules (counters, clocks, objectives, won or lost) at the end
+	#define SAVE_VERSION 53
 	#define COMPAT_VERSION 51
 	#define SAVE_MAGIC "RPGS"
 
@@ -1886,6 +1887,12 @@ namespace rpgio
 			readjournal(f);
 		)
 
+		if(!abort && loadversion >= 53 && !rules::read(f))
+		{
+			ERRORF("could not read the game rules");
+			abort = true;
+		}
+
 		#undef READ
 
 		if(!abort) loopv(characters)
@@ -2037,6 +2044,8 @@ namespace rpgio
 		WRITE(journal bucket, journ,
 			writejournal(f, journ[i]);
 		)
+
+		rules::write(f);
 
 
 		game::curmap->objs.add(game::player1);

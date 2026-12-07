@@ -205,6 +205,7 @@ namespace game
 		mergecache.setsize(0);
 		camera::cleanup(true);
 		view::defaults();
+		rules::clear();
 		DELETEA(cpmap); cpnum = -1;
 		extern void clearhuds();
 		clearhuds();
@@ -529,24 +530,41 @@ namespace game
 		if(d == player1) view::reset();
 	}
 
+	// send the player to the last checkpoint it touched, loading its map if
+	// needed; with no checkpoint, to a spawn point of the current map
+	void returntocheckpoint()
+	{
+		if(cpmap)
+		{
+			if(strcmp(cpmap, curmap->name))
+			{
+				mapinfo *dst = accessmap(cpmap);
+				dst->loadactions.add(new action_teleport(player1, cpnum, CHECKPOINT));
+				load_world(cpmap);
+			}
+			else
+			{
+				entities::teleport(player1, cpnum, CHECKPOINT);
+			}
+		}
+	}
+	ICOMMAND(r_checkpoint_return, "", (),
+		if(!connected || player1->state == CS_DEAD) return;
+		if(cpmap) returntocheckpoint();
+		else
+		{
+			findplayerspawn(player1, -1);
+			player1->vel = player1->falling = vec(0, 0, 0);
+			view::reset();
+		}
+	);
+
 	void respawn()
 	{
 		if(player1->state==CS_DEAD && !camera::cutscene)
 		{
 			player1->revive();
-			if(cpmap)
-			{
-				if(strcmp(cpmap, curmap->name))
-				{
-					mapinfo *dst = accessmap(cpmap);
-					dst->loadactions.add(new action_teleport(player1, cpnum, CHECKPOINT));
-					load_world(cpmap);
-				}
-				else
-				{
-					entities::teleport(player1, cpnum, CHECKPOINT);
-				}
-			}
+			returntocheckpoint();
 		}
 	}
 

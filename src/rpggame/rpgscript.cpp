@@ -629,6 +629,8 @@ namespace rpgscript
 		)
 		loopv(expiredtimers) timers.remove(expiredtimers[i]->name);
 
+		rules::update();
+
 		rpgent *h = NULL;
 		if(view::usenearby())
 			h = view::nearby(player1);

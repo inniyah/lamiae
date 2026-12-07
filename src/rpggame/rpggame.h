@@ -345,6 +345,20 @@ namespace camera
 	extern physent camera;
 }
 
+namespace rpgio
+{
+	extern const char *readstring(stream *f);
+	extern void writestring(stream *f, const char *s);
+}
+
+namespace rules
+{
+	extern void clear();
+	extern void update();
+	extern void write(stream *f);
+	extern bool read(stream *f);
+}
+
 namespace view
 {
 	extern int camprofile;

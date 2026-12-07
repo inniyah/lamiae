@@ -177,7 +177,7 @@ set(RPG_SOURCES
     rpggame/rpghud.cpp rpggame/rpgio.cpp rpggame/rpgitem.cpp rpggame/rpgobstacle.cpp
     rpggame/rpgplatform.cpp rpggame/rpgproj.cpp rpggame/rpgscript.cpp
     rpggame/rpgstats.cpp rpggame/rpgstatus.cpp rpggame/rpgstubs.cpp
-    rpggame/rpgrender.cpp rpggame/rpgreserved.cpp rpggame/rpgtest.cpp
+    rpggame/rpgrender.cpp rpggame/rpgreserved.cpp rpggame/rpgrules.cpp rpggame/rpgtest.cpp
     rpggame/rpgtrigger.cpp rpggame/rpgview.cpp rpggame/waypoint.cpp
 )
 list(TRANSFORM SHARED_SOURCES PREPEND "${SRC}/")
