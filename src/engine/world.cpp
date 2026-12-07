@@ -84,6 +84,9 @@ static inline void decalboundbox(const entity &e, DecalSlot &s, vec &center, vec
     rotatebb(center, radius, e.attr[1], e.attr[2], e.attr[3]);
 }
 
+// keeps float boxes in a range that converts to int safely; anything that far is outside any world anyway
+static inline ivec entboxivec(vec v) { return ivec(v.clamp(-(1<<24), 1<<24)); }
+
 bool getentboundingbox(const extentity &e, ivec &o, ivec &r)
 {
     switch(e.type)
@@ -97,8 +100,8 @@ bool getentboundingbox(const extentity &e, ivec &o, ivec &r)
                 decalboundbox(e, s, center, radius);
                 center.add(e.o);
                 radius.max(entselradius);
-                o = ivec(vec(center).sub(radius));
-                r = ivec(vec(center).add(radius).add(1));
+                o = entboxivec(vec(center).sub(radius));
+                r = entboxivec(vec(center).add(radius).add(1));
                 break;
             }
         case ET_MAPMODEL:
@@ -110,16 +113,16 @@ bool getentboundingbox(const extentity &e, ivec &o, ivec &r)
                 mmboundbox(e, m, center, radius);
                 center.add(e.o);
                 radius.max(entselradius);
-                o = ivec(vec(center).sub(radius));
-                r = ivec(vec(center).add(radius).add(1));
+                o = entboxivec(vec(center).sub(radius));
+                r = entboxivec(vec(center).add(radius).add(1));
                 break;
             }
         }
         // invisible mapmodels use entselradius
         [[fallthrough]];
         default:
-            o = ivec(vec(e.o).sub(entselradius));
-            r = ivec(vec(e.o).add(entselradius+1));
+            o = entboxivec(vec(e.o).sub(entselradius));
+            r = entboxivec(vec(e.o).add(entselradius+1));
             break;
     }
     return true;
@@ -273,7 +276,8 @@ static bool modifyoctaent(int flags, int id, extentity &e)
     else
     {
         int leafsize = octaentsize, limit = max(r.x - o.x, max(r.y - o.y, r.z - o.z));
-        while(leafsize < limit) leafsize *= 2;
+        // no octree node is bigger than the world, so stop there (a huge box would overflow leafsize)
+        while(leafsize < limit && leafsize < worldsize) leafsize *= 2;
         int diff = ~(leafsize-1) & ((o.x^r.x)|(o.y^r.y)|(o.z^r.z));
         if(diff && (limit > octaentsize/2 || diff < leafsize*2)) leafsize *= 2;
         modifyoctaentity(flags, id, e, worldroot, ivec(0, 0, 0), worldsize>>1, o, r, leafsize);
