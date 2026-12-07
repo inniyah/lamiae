@@ -50,14 +50,14 @@ the replace the compiler executables with their generic selves i.e if the execut
 
 ## Linux/FreeBSD
 1. Install GCC
-2. Install SDL2, sdl2_mixer and sdl2_image, as well as their *-dev counterparts
+2. Install SDL3 (3.4 or newer), SDL3_mixer and SDL3_image, as well as their *-dev counterparts (on Debian/Ubuntu: `libsdl3-dev libsdl3-image-dev libsdl3-mixer-dev`)
 3. make -C src install
 
 * if you want a debug binary instead, use "make -C src -f Makefile.debug install"
 * If you're using BSD, you may need to specify the GNU version of the make utility, commonly known as `gmake`
 
 ### Alternative: CMake
-1. Install CMake (3.16 or newer), pkg-config, and the dependencies above (plus zlib, OpenGL and X11 development files)
+1. Install CMake (3.16 or newer), pkg-config, and the dependencies above (plus zlib and OpenGL development files)
 2. `cmake -S . -B build`
 3. `cmake --build build -j`
 4. `cmake --install build --strip` (places the binary in bin/unix/, where lamiae.sh expects it)
@@ -68,7 +68,7 @@ the replace the compiler executables with their generic selves i.e if the execut
 
 ## Macintosh (OS X) UNSUPPORTED
 1. Install Xcode
-2. Manually install SDL2, SDL2_image, and SDL2_mixer Frameworks.
+2. Manually install SDL3, SDL3_image, and SDL3_mixer Frameworks.
 3. Create, setup, and otherwise configure an xcode project for Lamiae.
 4. ???
 5. Profit.
@@ -95,7 +95,7 @@ There is a script named lamiae.sh in the main directory, running this will launc
 
 A multitude of command line options are available, you can run it with --help, -h or -? to get a description of everything.
 
-To run and build it, you're required to have SDL2, SDL2_mixer, and SDL2_image (including -dev packages if applicable).
+To run and build it, you're required to have SDL3, SDL3_mixer, and SDL3_image (including -dev packages if applicable).
 
 Performance should be fine whether you're using mesa or the proprietary driver, however nvidia users should consider nvidia over nouveau.
 

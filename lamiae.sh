@@ -134,7 +134,7 @@ function build {
 	echo "Lamiae will attempt to compile one by executing the following command."
 	echo "	make -C src -f ${LAMIAE_MAKEFILE} install"
 	echo ""
-	echo "Please make sure the SDL2, SDL2_image, SDL2_mixer, and zlib *Development* libraries are available."
+	echo "Please make sure the SDL3, SDL3_image, SDL3_mixer, and zlib *Development* libraries are available."
 	echo "Press Enter to proceed or Ctrl-C to abort."
 
 	read -r
@@ -154,7 +154,7 @@ function failed {
 	echo "This is typically due to there not being an available build for your system."
 	echo ""
 	echo "If you believe this is in error, try some combination of the --force flags or if not,"
-	echo "make sure that you have the sdl, sdl-image, sdl-mixer, and zlib DEVELOPMENT libraries installed."
+	echo "make sure that you have the sdl3, sdl3-image, sdl3-mixer, and zlib DEVELOPMENT libraries installed."
 	echo "Then execute \"make -C ${LAMIAE_DIR}/src install\" before trying this script again."
 	echo ""
 	exit 1
