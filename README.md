@@ -50,7 +50,7 @@ the replace the compiler executables with their generic selves i.e if the execut
 
 ## Linux/FreeBSD
 1. Install GCC
-2. Install SDL3 (3.4 or newer), SDL3_mixer and SDL3_image, as well as their *-dev counterparts (on Debian/Ubuntu: `libsdl3-dev libsdl3-image-dev libsdl3-mixer-dev`)
+2. Install SDL3 (3.4 or newer), SDL3_mixer, SDL3_image and Lua 5.4, as well as their *-dev counterparts (on Debian/Ubuntu: `libsdl3-dev libsdl3-image-dev libsdl3-mixer-dev liblua5.4-dev`)
 3. make -C src install
 
 * if you want a debug binary instead, use "make -C src -f Makefile.debug install"

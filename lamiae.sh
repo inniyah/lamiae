@@ -154,7 +154,7 @@ function failed {
 	echo "This is typically due to there not being an available build for your system."
 	echo ""
 	echo "If you believe this is in error, try some combination of the --force flags or if not,"
-	echo "make sure that you have the sdl3, sdl3-image, sdl3-mixer, and zlib DEVELOPMENT libraries installed."
+	echo "make sure that you have the sdl3, sdl3-image, sdl3-mixer, lua5.4 and zlib DEVELOPMENT libraries installed."
 	echo "Then execute \"make -C ${LAMIAE_DIR}/src install\" before trying this script again."
 	echo ""
 	exit 1

@@ -67,6 +67,8 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3>=3.4.0)
 pkg_check_modules(SDL3_IMAGE REQUIRED IMPORTED_TARGET sdl3-image>=3.2.0)
 pkg_check_modules(SDL3_MIXER REQUIRED IMPORTED_TARGET sdl3-mixer>=3.2.0)
+# Lua 5.4 for game scripts; distributions name its pkg-config file differently
+pkg_search_module(LUA REQUIRED IMPORTED_TARGET lua5.4 lua-5.4 lua54 lua>=5.4)
 find_package(ZLIB REQUIRED)
 set(OpenGL_GL_PREFERENCE GLVND)
 find_package(OpenGL REQUIRED)
@@ -148,7 +150,7 @@ foreach(flag -Wlogical-op -Wduplicated-cond -Wduplicated-branches -Wno-cast-func
 endforeach()
 target_link_libraries(lamiae_common INTERFACE
     lamiae_enet
-    PkgConfig::SDL3 PkgConfig::SDL3_IMAGE PkgConfig::SDL3_MIXER
+    PkgConfig::SDL3 PkgConfig::SDL3_IMAGE PkgConfig::SDL3_MIXER PkgConfig::LUA
 )
 
 # ---------------------------------------------------------------------------
@@ -160,7 +162,7 @@ set(SHARED_SOURCES
 )
 set(ENGINE_SOURCES
     engine/aa.cpp engine/bih.cpp engine/blend.cpp engine/client.cpp
-    engine/command.cpp engine/console.cpp engine/dynlight.cpp engine/grass.cpp
+    engine/command.cpp engine/console.cpp engine/luascript.cpp engine/dynlight.cpp engine/grass.cpp
     engine/light.cpp engine/main.cpp engine/material.cpp engine/movie.cpp
     engine/normal.cpp engine/octa.cpp engine/octaedit.cpp engine/octarender.cpp
     engine/pvs.cpp engine/physics.cpp engine/rendergl.cpp engine/renderlights.cpp

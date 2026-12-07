@@ -173,6 +173,7 @@
 		<Unit filename="../engine/blend.cpp" />
 		<Unit filename="../engine/client.cpp" />
 		<Unit filename="../engine/command.cpp" />
+		<Unit filename="../engine/luascript.cpp" />
 		<Unit filename="../engine/console.cpp" />
 		<Unit filename="../engine/dynlight.cpp" />
 		<Unit filename="../engine/engine.h" />

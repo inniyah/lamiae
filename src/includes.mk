@@ -14,8 +14,8 @@ endif
 MV=mv
 
 INCLUDES= -Ishared -Iengine -Ienet/include
-CLIENT_INCLUDES= $(INCLUDES) `pkg-config --cflags sdl3 sdl3-image sdl3-mixer`
-CLIENT_LIBS= `pkg-config --libs sdl3 sdl3-image sdl3-mixer` -lz -lGL
+CLIENT_INCLUDES= $(INCLUDES) `pkg-config --cflags sdl3 sdl3-image sdl3-mixer lua5.4`
+CLIENT_LIBS= `pkg-config --libs sdl3 sdl3-image sdl3-mixer lua5.4` -lz -lGL
 
 
 PLATFORM= $(shell uname -s)
@@ -89,6 +89,7 @@ CLIENT_OBJS= \
 	engine/blend.o \
 	engine/client.o	\
 	engine/command.o \
+	engine/luascript.o \
 	engine/console.o \
 	engine/dynlight.o \
 	engine/grass.o \
@@ -272,6 +273,11 @@ engine/client.o: shared/ents.h shared/command.h shared/glexts.h
 engine/client.o: shared/glemu.h shared/iengine.h shared/igame.h
 engine/client.o: engine/world.h engine/octa.h engine/light.h engine/bih.h
 engine/client.o: engine/texture.h engine/model.h
+engine/luascript.o: engine/engine.h shared/cube.h shared/tools.h shared/geom.h
+engine/luascript.o: shared/ents.h shared/command.h shared/glexts.h
+engine/luascript.o: shared/glemu.h shared/iengine.h shared/igame.h
+engine/luascript.o: engine/world.h engine/octa.h engine/light.h engine/bih.h
+engine/luascript.o: engine/texture.h engine/model.h
 engine/command.o: engine/engine.h shared/cube.h shared/tools.h shared/geom.h
 engine/command.o: shared/ents.h shared/command.h shared/glexts.h
 engine/command.o: shared/glemu.h shared/iengine.h shared/igame.h
