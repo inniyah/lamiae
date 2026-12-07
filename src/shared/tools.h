@@ -338,7 +338,9 @@ struct databuf
             numvals = maxlen - len;
             flags |= OVERWROTE;
         }
-        if(numvals > 0) memcpy(&buf[len], (const void *)vals, numvals*sizeof(T)); // vals may be NULL when empty
+        // nothing to do for an empty (or negative) count: vals may be NULL then, and len must never go down
+        if(numvals <= 0) return;
+        memcpy(&buf[len], (const void *)vals, numvals*sizeof(T));
         len += numvals;
     }
 
@@ -762,6 +764,7 @@ template <class T> struct vector
 
     void put(const T *v, int n)
     {
+        if(n <= 0) return; // a negative count would make reserve() and addbuf() shrink the vector
         databuf<T> buf = reserve(n);
         buf.put(v, n);
         addbuf(buf);
