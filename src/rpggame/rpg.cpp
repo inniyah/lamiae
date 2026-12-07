@@ -612,6 +612,10 @@ namespace game
 		map->aeffects.deletecontents();
 		map->blips.setsize(0);
 		map->areatriggers.setsize(0);
+		// the engine's collision cache may still point at the deleted
+		// entities until its next physics frame; spawning the player in
+		// the meantime would read them
+		cleardynentcache();
 	}
 
 	bool firstupdate = false;
