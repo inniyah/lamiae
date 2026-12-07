@@ -1730,6 +1730,9 @@ void precachetextures()
 
 void allchanged(bool load)
 {
+    // no world yet: happens when the saved config sets a variable like filltjoints during startup,
+    // before the first map exists; the map will be built from scratch once it is created or loaded
+    if(worldsize <= 0) return;
     if(UI::mainmenu && !isconnected()) load = false;
     if(load) initlights();
     renderprogress(0, "clearing vertex arrays...");
