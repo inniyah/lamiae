@@ -83,22 +83,34 @@ def children(f, x, y, z, s):
     for i in range(8):
         cube(f, x + (i & 1) * s, y + ((i >> 1) & 1) * s, z + ((i >> 2) & 1) * s, s)
 
+PLAYERSTART, CRITTER, ITEM = 3, 18, 19   # entity types (src/rpggame/rpggame.h)
+MAPGAMEVERSION = 2                       # entity names are stored after each entity
+
 def main(out):
     ents = [
-        # x, y, z, attrs(5), type
-        (96.0, 512.0, 128.0, (270, 0, 0, 0, 0), 3),   # playerstart facing +X
+        # x, y, z, attrs, type, name of the definition in the game package
+        (96.0, 512.0, 128.0, (270, 0), PLAYERSTART, ''),
+        (128.0, 512.0, 128.0, (0, 0), CRITTER, 'guide'),
+        (312.0, 512.0, 176.0, (0, 1), ITEM, 'coin'),
+        (392.0, 512.0, 192.0, (0, 1), ITEM, 'coin'),
+        (456.0, 512.0, 224.0, (0, 1), ITEM, 'coin'),
+        (656.0, 512.0, 144.0, (0, 1), ITEM, 'coin'),
+        (900.0, 512.0, 192.0, (0, 3), ITEM, 'coin'),
     ]
     with gzip.open(out, 'wb') as f:
         f.write(b'TMAP')
         f.write(struct.pack('<8i', 1, 4 * 9, WS, len(ents), 0, 0, 0, 0))
         gametype = b'rpg'
         f.write(bytes([len(gametype)]) + gametype + b'\0')
-        f.write(struct.pack('<HH', 0, 0))      # entity extra info size, game extras size
+        f.write(struct.pack('<HH', 64, 1))     # bytes of name per entity, game extras size
+        f.write(bytes([MAPGAMEVERSION]))       # game extras: the version, as a one byte putint
         f.write(struct.pack('<H', 0))          # texture MRU
-        for x, y, z, attrs, t in ents:
+        for x, y, z, attrs, t, name in ents:
+            attrs = list(attrs) + [0] * (5 - len(attrs))
             f.write(struct.pack('<3f', x, y, z))
             f.write(struct.pack('<5h', *attrs))
             f.write(bytes([t, 0]))
+            f.write(name.encode().ljust(64, b'\0'))
         children(f, 0, 0, 0, WS // 2)
 
 if __name__ == '__main__':
