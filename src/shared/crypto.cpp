@@ -139,7 +139,7 @@ namespace tiger
 
         if(j > 56)
         {
-            while(j < 64) temp[j++] = 0;
+            if(j < 64) memset(&temp[j], 0, 64 - j);
             compress((chunk *)temp, val.chunks);
             j = 0;
         }

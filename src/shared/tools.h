@@ -956,12 +956,13 @@ template <class T> struct smallvector
     {
         int olen = len;
         len = max(sz, 0);
-        uchar *newbuf = len > 0 ? new uchar[len*sizeof(T)] : NULL;
-        if(olen > 0)
+        uchar *newbuf = NULL;
+        if(len > 0)
         {
-            if(len > 0) memcpy(newbuf, buf, min(len, olen)*sizeof(T));
-            delete[] (uchar *)buf;
+            newbuf = new uchar[len*sizeof(T)];
+            if(olen > 0) memcpy(newbuf, buf, min(len, olen)*sizeof(T));
         }
+        if(olen > 0) delete[] (uchar *)buf;
         buf = (T *)newbuf;
     }
 
