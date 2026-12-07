@@ -7,7 +7,7 @@ dependencies. Useful for generating levels, editing many maps at once, or
 converting from other formats.
 
 ```python
-import sys; sys.path.insert(0, "tools")
+import math, sys; sys.path.insert(0, "tools")
 import lamiaemap as lm
 
 m = lm.Map.new(1024)                                     # or lm.Map.load("x.ogz")
@@ -16,6 +16,10 @@ m.fill((160, 448, 128), (192, 576, 144), tex=(3, 5))     # sides slot 3, top slo
 m.carve((320, 0, 96), (384, 1024, 128))                  # empty box
 m.set_material((320, 0, 96), (384, 1024, 112), lm.MAT_WATER)
 m.set_texture((0, 0, 112), (1024, 1024, 128), 4, faces=["+z"])
+m.ramp((160, 448, 128), (256, 576, 176), "+x", tex=3)    # top rises from z 128 to 176
+m.heightfield((0, 0, 96), (1024, 1024, 256),             # terrain from a function
+              lambda x, y: 160 + 40 * math.sin(x / 95.0), tex=(4, 2))
+m.shape((0, 0, 128), 16, [8, 8, 0, 0])                   # one cube, top corners in eighths
 m.optimize()                                             # merge identical cubes
 
 m.add_entity("playerstart", (96, 512, 128), [270])
@@ -40,8 +44,12 @@ What to know:
   the grid you work at (16, 32...), as in the editor.
 * **Textures** are slot numbers, the order of `texture` lines in the map's
   `-art.cfg`. Faces are `-x +x -y +y -z +z`; `+z` is the top.
-* **Deformed cubes** (slopes and corners shaped in the editor) are kept, but
-  an edit can't cut through one; `MapError` says which and where.
+* **Slopes** work like pushing corners in the editor: `ramp`, `heightfield`
+  and `shape` set the four top corners of cubes, in eighths of the cube
+  (for cubes of 16, steps of 2 units). Smaller cubes give smoother terrain
+  and more cubes.
+* **Deformed cubes** (slopes and corners, from here or from the editor) are
+  kept, but an edit can't cut through one; `MapError` says which and where.
 * **After geometry edits** the saved map leaves out merged faces and the
   precalculated visibility, which would no longer match; the engine works
   without them. In the engine, `/remip` and `/savemap` merge faces again
@@ -50,11 +58,19 @@ What to know:
 * **Entities**: `type` is a number or a name from `ENTITY_TYPES` (engine and
   RPG types); `name` is the RPG definition the entity spawns.
 
+**Seeing changes at once.** In the engine, `/mapwatch 1` reloads the current
+map whenever its file changes, keeping where you stand and look (and edit
+mode); `/reloadmap` does it once. Run your script, look at the result,
+change the script, run it again. The game starts the map afresh on each
+reload, so new entities appear (and map scripts run their "load" again).
+
 Examples:
 
 * `games/platformer/maps/side.py` builds the platformer demo level.
 * `examples/village_tower.py` edits an existing map: a tower and an apple
   next to where the player starts in the village.
+* `examples/hills.py` makes rolling hills with a lake from a height
+  function.
 
 `test_lamiaemap.py` checks that every map in `games/` (or the ones given)
 comes back byte for byte, and tries the edits.

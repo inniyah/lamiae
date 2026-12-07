@@ -22,7 +22,8 @@ Two layers:
   and run /savemap.
 
 * An editing one: fill, carve, set_material and set_texture work on boxes,
-  splitting cubes as needed; entities and world variables are plain Python
+  splitting cubes as needed; ramp, heightfield and shape slope the tops of
+  cubes as the editor does when pushing corners; entities and world variables are plain Python
   objects. Editing geometry drops the precomputed surfaces and the PVS when
   saving, since they would no longer match; the engine rebuilds what it
   needs on load. Running /remip and /savemap in the engine afterwards merges
@@ -572,6 +573,72 @@ class Map:
             for i in idx:
                 c.tex[i] = tex
         self._edit(lo, hi, apply, keep_shape=True)
+
+    def heightfield(self, lo, hi, height, tex=DEFAULT_GEOM, size=16):
+        """Shape terrain in the box: below height(x, y) solid, above it empty.
+
+        The box is cut in columns of cubes of the given size; each cube the
+        surface crosses gets its four top corners at the surface, rounded to
+        eighths of the cube (the engine's resolution), as when pushing
+        corners in the editor. height takes world x, y and returns world z.
+        """
+        lo = [int(v) for v in lo]
+        hi = [int(v) for v in hi]
+        if size < 1 or size & (size - 1):
+            raise MapError("size must be a power of two")
+        texs = _expand_tex(tex)
+        self.geometry_changed = True
+        for x in range(lo[0], hi[0], size):
+            for y in range(lo[1], hi[1], size):
+                corners = [height(x + dx, y + dy) for dy in (0, size) for dx in (0, size)]
+                top, bottom = max(corners), min(corners)
+                for z in range(lo[2], hi[2], size):
+                    box = ((x, y, z), (x + size, y + size, z + size))
+                    if z + size <= bottom:
+                        self.fill(*box, tex=texs)
+                    elif z >= top:
+                        self.carve(*box)
+                    else:
+                        eighths = [max(0, min(8, int(round((h - z) * 8.0 / size)))) for h in corners]
+                        self.shape(box[0], size, eighths, tex=texs)
+
+    def ramp(self, lo, hi, rising="+x", tex=DEFAULT_GEOM, size=16):
+        """A solid ramp filling the box, its top going from lo's z to hi's z
+        in the direction given ("+x", "-x", "+y" or "-y")."""
+        axis = {"x": 0, "y": 1}[rising[1]]
+        a, b = lo[axis], hi[axis]
+        z0, z1 = lo[2], hi[2]
+        if rising[0] == "-":
+            z0, z1 = z1, z0
+
+        def height(x, y):
+            t = (((x, y)[axis]) - a) / float(b - a)
+            return z0 + (z1 - z0) * min(1.0, max(0.0, t))
+        self.heightfield(lo, hi, height, tex=tex, size=size)
+
+    def shape(self, pos, size, corners, tex=None):
+        """Make the cube of the given size at pos solid with its four top
+        corners at the given heights, in eighths of the cube (0 to 8), in the
+        order (x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1). All 8 is a
+        full cube, all 0 an empty one."""
+        corners = [max(0, min(8, int(h))) for h in corners]
+        if len(corners) != 4:
+            raise MapError("shape takes four corner heights")
+        texs = _expand_tex(tex) if tex is not None else None
+        hi = tuple(int(v) + size for v in pos)
+        if all(h == 8 for h in corners):
+            return self.fill(pos, hi, tex=texs if texs else DEFAULT_GEOM)
+        if all(h == 0 for h in corners):
+            return self.carve(pos, hi)
+        # x and y edges span the whole cube; z edges (the last four) rise
+        # from the bottom (low nibble 0) to each corner (high nibble)
+        edges = bytes([0x80] * 8 + [h << 4 for h in corners])
+
+        def apply(c):
+            c.kind, c.edges = _NORMAL, edges
+            if texs:
+                c.tex = list(texs)
+        self._edit(pos, hi, apply)
 
     def optimize(self):
         """Merge groups of 8 identical empty or solid cubes back into one."""

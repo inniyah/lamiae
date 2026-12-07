@@ -64,6 +64,35 @@ def edits():
     return "edits: ok"
 
 
+def slopes():
+    m = lm.Map.new(1024)
+    m.fill((0, 0, 0), (1024, 1024, 128), tex=2)
+    # 48 up over 96 along +x: the first cube's corners at 0 and 4 eighths
+    m.ramp((160, 448, 128), (256, 576, 176), "+x", tex=3)
+    c = m.cube_at(170, 500, 130)[4]
+    assert c.is_deformed and c.edges == bytes([0x80] * 8 + [0x00, 0x40, 0x00, 0x40]), c.edges
+    assert m.cube_at(250, 500, 130)[4].is_solid      # under the top end
+    assert m.cube_at(170, 500, 170)[4].is_empty      # above the bottom end
+    assert m.cube_at(250, 500, 172)[4].is_deformed   # the surface near the top
+
+    # a flat height on the grid gives whole cubes, nothing deformed
+    m.heightfield((512, 0, 128), (1024, 512, 256), lambda x, y: 192, tex=4)
+    assert m.cube_at(600, 100, 180)[4].is_solid and m.cube_at(600, 100, 200)[4].is_empty
+
+    m.shape((0, 0, 128), 16, [8, 8, 0, 0], tex=5)
+    assert m.cube_at(4, 4, 130)[4].edges[8:] == bytes([0x80, 0x80, 0x00, 0x00])
+
+    try:
+        m.carve((168, 448, 128), (176, 576, 136))     # half of a deformed cube
+        raise AssertionError("cutting a deformed cube should fail")
+    except lm.MapError:
+        pass
+
+    back = lm.Map.from_bytes(m.to_bytes())
+    assert back.cube_at(170, 500, 130)[4].edges == c.edges
+    return "slopes: ok"
+
+
 def main(paths):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if not paths:
@@ -76,6 +105,7 @@ def main(paths):
             failed += 1
             print("BAD %s: %s" % (p, e))
     print(edits())
+    print(slopes())
     return 1 if failed else 0
 
 
