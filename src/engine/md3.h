@@ -54,18 +54,24 @@ struct md3 : vertloader<md3>
 
     struct md3meshgroup : vertmeshgroup
     {
+        enum { MAXFRAMES = 1024, MAXTAGS = 256, MAXMESHES = 256, MAXTRIS = 1<<20, MAXFRAMEVERTS = 1<<22 };
+
         bool load(const char *path, float smooth)
         {
             stream *f = openfile(path, "rb");
             if(!f) return false;
             md3header header;
-            f->read(&header, sizeof(md3header));
+            bool valid = f->read(&header, sizeof(md3header)) == sizeof(md3header);
             lilswap(&header.version, 1);
             lilswap(&header.flags, 9);
-            if(strncmp(header.id, "IDP3", 4) != 0 || header.version != 15) // header check
+            // the limits are generous compared to Quake 3's, they only guard against garbage
+            if(!valid || strncmp(header.id, "IDP3", 4) != 0 || header.version != 15 ||
+               header.numframes < 1 || header.numframes > MAXFRAMES ||
+               header.numtags < 0 || header.numtags > MAXTAGS ||
+               header.nummeshes < 0 || header.nummeshes > MAXMESHES)
             {
                 delete f;
-                conoutf(CON_ERROR, "md3: corrupted header");
+                conoutf(CON_ERROR, "md3: corrupted header in %s", path);
                 return false;
             }
 
@@ -82,9 +88,19 @@ struct md3 : vertloader<md3>
 
                 md3meshheader mheader;
                 f->seek(mesh_offset, SEEK_SET);
-                f->read(&mheader, sizeof(md3meshheader));
+                valid = f->read(&mheader, sizeof(md3meshheader)) == sizeof(md3meshheader);
                 lilswap(&mheader.flags, 10);
+                // triangles index vertices with ushorts
+                if(!valid || mheader.numtriangles < 0 || mheader.numtriangles > MAXTRIS ||
+                   mheader.numvertices < 0 || mheader.numvertices > 0x10000 ||
+                   int64_t(numframes)*mheader.numvertices > MAXFRAMEVERTS)
+                {
+                    delete f;
+                    conoutf(CON_ERROR, "md3: corrupted mesh %d in %s", i, path);
+                    return false;
+                }
 
+                mheader.name[sizeof(mheader.name)-1] = '\0';
                 m.name = newstring(mheader.name);
 
                 m.numtris = mheader.numtriangles;
@@ -95,17 +111,27 @@ struct md3 : vertloader<md3>
                     md3triangle tri;
                     if(f->read(&tri, sizeof(md3triangle)) != sizeof(md3triangle)) // read the triangles
                     {
-                        memclear(&m.tris[j], (m.numtris - j) * sizeof(tri));
+                        memclear(&m.tris[j], m.numtris - j);
                         break;
                     }
                     lilswap(tri.vertexindices, 3);
-                    loopk(3) m.tris[j].vert[k] = (ushort)tri.vertexindices[k];
+                    loopk(3)
+                    {
+                        if(tri.vertexindices[k] < 0 || tri.vertexindices[k] >= mheader.numvertices)
+                        {
+                            delete f;
+                            conoutf(CON_ERROR, "md3: invalid triangle in %s", path);
+                            return false;
+                        }
+                        m.tris[j].vert[k] = (ushort)tri.vertexindices[k];
+                    }
                 }
 
                 m.numverts = mheader.numvertices;
                 m.tcverts = new tcvert[m.numverts];
                 f->seek(mesh_offset + mheader.ofs_uv , SEEK_SET);
-                f->read(m.tcverts, m.numverts*2*sizeof(float)); // read the UV data
+                if(f->read(m.tcverts, m.numverts*2*sizeof(float)) != m.numverts*2*sizeof(float)) // read the UV data
+                    memclear(m.tcverts, m.numverts);
                 lilswap(&m.tcverts[0].tc.x, 2*m.numverts);
 
                 m.verts = new vert[numframes*m.numverts];
@@ -115,7 +141,7 @@ struct md3 : vertloader<md3>
                     md3vertex v;
                     if(f->read(&v, sizeof(md3vertex)) != sizeof(md3vertex)) // read the vertices
                     {
-                        memclear(&m.verts[j], (numframes*m.numverts - j) * sizeof(vert));
+                        memclear(&m.verts[j], numframes*m.numverts - j);
                         break;
                     }
                     lilswap(v.vertex, 4);
@@ -135,7 +161,9 @@ struct md3 : vertloader<md3>
             numtags = header.numtags;
             if(numtags)
             {
-                tags = new tag[numframes*numtags];
+                const int numframetags = numframes*numtags; // both validated against the limits above
+                if(numframetags <= 0) { delete f; return false; }
+                tags = new tag[numframetags];
                 f->seek(header.ofs_tags, SEEK_SET);
                 md3tag tag;
 
@@ -143,10 +171,11 @@ struct md3 : vertloader<md3>
                 {
                     if(f->read(&tag, sizeof(md3tag)) != sizeof(md3tag))
                     {
-                        memclear(&tags[i], (header.numframes*header.numtags - i) * sizeof(tag));
+                        memclear(&tags[i], header.numframes*header.numtags - i);
                         break;
                     }
                     lilswap(tag.translation, 12);
+                    tag.name[sizeof(tag.name)-1] = '\0';
                     if(tag.name[0] && i<header.numtags) tags[i].name = newstring(tag.name);
                     matrix4x3 &m = tags[i].matrix;
                     tag.translation[1] *= -1;

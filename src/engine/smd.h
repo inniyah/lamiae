@@ -20,6 +20,8 @@ struct smd : skelloader<smd>
 
     struct smdmeshgroup : skelmeshgroup
     {
+        enum { MAXANIMBONES = 1<<22 }; // frames * bones in one animation
+
         smdmeshgroup()
         {
         }
@@ -114,6 +116,12 @@ struct smd : skelloader<smd>
             void finalize()
             {
                 if(verts.empty() || tris.empty()) return;
+                // triangles index vertices with ushorts
+                if(mesh->numverts < 0 || mesh->numtris < 0 || mesh->numverts + verts.length() > 0x10000)
+                {
+                    conoutf(CON_ERROR, "smd: mesh %s has too many vertices", mesh->name);
+                    return;
+                }
                 vert *mverts = new vert[mesh->numverts + verts.length()];
                 if(mesh->numverts)
                 {
@@ -181,6 +189,7 @@ struct smd : skelloader<smd>
                     int parent = -1, numlinks = 0, len = 0;
                     if(sscanf(curbuf, " %d %f %f %f %f %f %f %f %f %d%n", &parent, &key.pos.x, &key.pos.y, &key.pos.z, &key.norm.x, &key.norm.y, &key.norm.z, &key.tc.x, &key.tc.y, &numlinks, &len) < 9) goto endsection;
                     curbuf += len;
+                    if(parent < 0 || parent >= skel->numbones) parent = 0; // blend bones must exist in the skeleton
                     key.pos.y = -key.pos.y;
                     key.norm.y = -key.norm.y;
                     key.tc.y = 1 - key.tc.y;
@@ -193,6 +202,7 @@ struct smd : skelloader<smd>
                         float weight = 0;
                         if(sscanf(curbuf, " %d %f%n", &bone, &weight, &len) < 2) break;
                         curbuf += len;
+                        if(bone < 0 || bone >= skel->numbones) continue;
                         tweight += weight;
                         if(bone == parent) pweight += weight;
                         else sorted = c.addweight(sorted, weight, bone);
@@ -266,6 +276,7 @@ struct smd : skelloader<smd>
                     vector<smdbone> bones;
                     readnodes(f, buf, sizeof(buf), bones);
                     if(bones.empty()) continue;
+                    loopv(bones) if(bones[i].parent >= bones.length()) bones[i].parent = -1;
                     skel->numbones = bones.length();
                     skel->bones = new boneinfo[skel->numbones];
                     loopv(bones)
@@ -304,6 +315,7 @@ struct smd : skelloader<smd>
                 int nextframe = -1;
                 if(sscanf(curbuf, " time %d", &nextframe) == 1)
                 {
+                    if(nextframe < 0 || int64_t(nextframe + 1)*skel->numbones > MAXANIMBONES) { conoutf(CON_ERROR, "smd: invalid frame %d", nextframe); break; }
                     for(; lastbone < skel->numbones; lastbone++) animbones[frame*skel->numbones + lastbone] = animbones[lastbone];
                     if(nextframe >= numframes)
                     {
@@ -322,7 +334,7 @@ struct smd : skelloader<smd>
                 vec pos, rot;
                 if(sscanf(curbuf, " %d %f %f %f %f %f %f", &bone, &pos.x, &pos.y, &pos.z, &rot.x, &rot.y, &rot.z) != 7)
                     continue;
-                if(bone < 0 || bone >= skel->numbones)
+                if(bone < 0 || bone >= skel->numbones || frame < 0) // bones must come after a "time" line
                     continue;
                 for(; lastbone < bone; lastbone++) animbones[frame*skel->numbones + lastbone] = animbones[lastbone];
                 lastbone++;

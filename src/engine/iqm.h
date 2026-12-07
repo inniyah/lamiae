@@ -107,6 +107,37 @@ struct iqm : skelloader<iqm>
         {
         }
 
+        // true if num elements of the given size starting at ofs lie inside the file data
+        // (the header itself is not kept in the buffer, so offsets must point past it)
+        static bool iqmrange(const iqmheader &hdr, uint ofs, uint num, size_t size)
+        {
+            if(!num) return true;
+            return ofs >= sizeof(iqmheader) && ofs <= hdr.filesize && uint64_t(num)*size <= hdr.filesize - ofs;
+        }
+
+        static bool checkiqm(const iqmheader &hdr, uchar *buf)
+        {
+            if(!iqmrange(hdr, hdr.ofs_text, hdr.num_text, 1) ||
+               !iqmrange(hdr, hdr.ofs_meshes, hdr.num_meshes, sizeof(iqmmesh)) ||
+               !iqmrange(hdr, hdr.ofs_vertexarrays, hdr.num_vertexarrays, sizeof(iqmvertexarray)) ||
+               !iqmrange(hdr, hdr.ofs_triangles, hdr.num_triangles, sizeof(iqmtriangle)) ||
+               !iqmrange(hdr, hdr.ofs_joints, hdr.num_joints, sizeof(iqmjoint)) ||
+               !iqmrange(hdr, hdr.ofs_poses, hdr.num_poses, sizeof(iqmpose)) ||
+               !iqmrange(hdr, hdr.ofs_anims, hdr.num_anims, sizeof(iqmanim)) ||
+               uint64_t(hdr.num_frames)*hdr.num_framechannels > UINT_MAX ||
+               !iqmrange(hdr, hdr.ofs_frames, hdr.num_frames*hdr.num_framechannels, sizeof(ushort)))
+                return false;
+            if(hdr.num_poses > INT_MAX/sizeof(dualquat)) return false;
+            // names are offsets into the text block: make sure the last one is terminated
+            if(hdr.num_text) buf[hdr.ofs_text + hdr.num_text - 1] = '\0';
+            return true;
+        }
+
+        static const char *iqmstring(const iqmheader &hdr, uchar *buf, uint name)
+        {
+            return hdr.num_text && name < hdr.num_text ? (const char *)&buf[hdr.ofs_text + name] : "";
+        }
+
         bool loadiqmmeshes(const char *filename, const iqmheader &hdr, uchar *buf)
         {
             lilswap((uint *)&buf[hdr.ofs_vertexarrays], hdr.num_vertexarrays*sizeof(iqmvertexarray)/sizeof(uint));
@@ -114,13 +145,14 @@ struct iqm : skelloader<iqm>
             lilswap((uint *)&buf[hdr.ofs_meshes], hdr.num_meshes*sizeof(iqmmesh)/sizeof(uint));
             lilswap((uint *)&buf[hdr.ofs_joints], hdr.num_joints*sizeof(iqmjoint)/sizeof(uint));
 
-            const char *str = hdr.ofs_text ? (char *)&buf[hdr.ofs_text] : "";
             float *vpos = NULL, *vnorm = NULL, *vtan = NULL, *vtc = NULL;
             uchar *vindex = NULL, *vweight = NULL;
             iqmvertexarray *vas = (iqmvertexarray *)&buf[hdr.ofs_vertexarrays];
             loopi(hdr.num_vertexarrays)
             {
                 iqmvertexarray &va = vas[i];
+                if(va.type <= IQM_BLENDWEIGHTS && !iqmrange(hdr, va.offset, hdr.num_vertexes, size_t(va.size)*(va.format == IQM_FLOAT ? sizeof(float) : 1)))
+                    return false;
                 switch(va.type)
                 {
                     case IQM_POSITION: if(va.format != IQM_FLOAT || va.size != 3) return false; vpos = (float *)&buf[va.offset]; lilswap(vpos, 3*hdr.num_vertexes); break;
@@ -137,17 +169,21 @@ struct iqm : skelloader<iqm>
             iqmmesh *imeshes = (iqmmesh *)&buf[hdr.ofs_meshes];
             iqmjoint *joints = (iqmjoint *)&buf[hdr.ofs_joints];
 
+            loopi(hdr.num_joints) if(joints[i].parent < -1 || joints[i].parent >= int(i)) return false; // parents must come first
+
             if(hdr.num_joints)
             {
                 if(skel->numbones <= 0)
                 {
-                    skel->numbones = hdr.num_joints;
-                    skel->bones = new boneinfo[skel->numbones];
+                    if(hdr.num_joints > INT_MAX/sizeof(dualquat)) return false;
+                    const int numbones = hdr.num_joints;
+                    skel->numbones = numbones;
+                    skel->bones = new boneinfo[numbones];
                     loopi(hdr.num_joints)
                     {
                         iqmjoint &j = joints[i];
                         boneinfo &b = skel->bones[i];
-                        if(!b.name) b.name = newstring(&str[j.name]);
+                        if(!b.name) b.name = newstring(iqmstring(hdr, buf, j.name));
                         b.parent = j.parent;
                         if(skel->shared <= 1)
                         {
@@ -169,10 +205,18 @@ struct iqm : skelloader<iqm>
             loopi(hdr.num_meshes)
             {
                 iqmmesh &im = imeshes[i];
+                // triangles index vertices with ushorts, so a mesh can't have more than 64K of them
+                if(im.num_vertexes > 0x10000 ||
+                   uint64_t(im.first_vertex) + im.num_vertexes > hdr.num_vertexes ||
+                   uint64_t(im.first_triangle) + im.num_triangles > hdr.num_triangles)
+                {
+                    conoutf(CON_ERROR, "iqm: mesh %d in %s is out of range", i, filename);
+                    return false;
+                }
                 skelmesh *m = new skelmesh;
                 m->group = this;
                 meshes.add(m);
-                m->name = newstring(&str[im.name]);
+                m->name = newstring(iqmstring(hdr, buf, im.name));
                 m->numverts = im.num_vertexes;
                 int noblend = -1;
                 if(m->numverts)
@@ -217,7 +261,11 @@ struct iqm : skelloader<iqm>
                     {
                         blendcombo c;
                         int sorted = 0;
-                        loopk(4) sorted = c.addweight(sorted, mweight[k], mindex[k]);
+                        loopk(4)
+                        {
+                            if(mweight[k] && mindex[k] >= skel->numbones) { conoutf(CON_ERROR, "iqm: invalid bone index in %s", filename); return false; }
+                            sorted = c.addweight(sorted, mweight[k], mindex[k]);
+                        }
                         mweight += 4;
                         mindex += 4;
                         c.finalize(sorted);
@@ -226,14 +274,17 @@ struct iqm : skelloader<iqm>
                     else v.blend = noblend;
                 }
                 m->numtris = im.num_triangles;
-                if(m->numtris) m->tris = new tri[m->numtris];
+                if(im.num_triangles) m->tris = new tri[im.num_triangles];
                 iqmtriangle *mtris = tris + im.first_triangle;
                 loopj(im.num_triangles)
                 {
                     tri &t = m->tris[j];
-                    t.vert[0] = mtris->vertex[0] - fv;
-                    t.vert[1] = mtris->vertex[1] - fv;
-                    t.vert[2] = mtris->vertex[2] - fv;
+                    loopk(3)
+                    {
+                        uint v = mtris->vertex[k] - fv; // wraps around if below first_vertex
+                        if(v >= im.num_vertexes) { conoutf(CON_ERROR, "iqm: invalid triangle in %s", filename); return false; }
+                        t.vert[k] = v;
+                    }
                     ++mtris;
                 }
                 if(!m->numtris || !m->numverts)
@@ -257,17 +308,34 @@ struct iqm : skelloader<iqm>
             lilswap((uint *)&buf[hdr.ofs_anims], hdr.num_anims*sizeof(iqmanim)/sizeof(uint));
             lilswap((ushort *)&buf[hdr.ofs_frames], hdr.num_frames*hdr.num_framechannels);
 
-            const char *str = hdr.ofs_text ? (char *)&buf[hdr.ofs_text] : "";
             iqmpose *poses = (iqmpose *)&buf[hdr.ofs_poses];
             iqmanim *anims = (iqmanim *)&buf[hdr.ofs_anims];
             ushort *frames = (ushort *)&buf[hdr.ofs_frames];
+            if(hdr.num_anims)
+            {
+                // every bone of the skeleton reads its own pose, and the poses' channels must fit in a frame
+                if(hdr.num_poses < uint(skel->numbones)) { conoutf(CON_ERROR, "iqm: %s has fewer poses than the skeleton has bones", filename); return false; }
+                uint channels = 0;
+                loopk(skel->numbones)
+                {
+                    if(poses[k].parent < -1 || poses[k].parent >= skel->numbones) return false;
+                    for(uint mask = poses[k].mask&0x3FF; mask; mask &= mask-1) channels++;
+                }
+                if(channels > hdr.num_framechannels) { conoutf(CON_ERROR, "iqm: %s has invalid animation channels", filename); return false; }
+            }
             loopi(hdr.num_anims)
             {
                 iqmanim &a = anims[i];
+                if(uint64_t(a.first_frame) + a.num_frames > hdr.num_frames ||
+                   (int64_t(skel->numframes) + a.num_frames)*max(skel->numbones, 1) > INT_MAX/int(sizeof(dualquat)))
+                {
+                    conoutf(CON_ERROR, "iqm: animation %d in %s is out of range", i, filename);
+                    return false;
+                }
                 string name;
                 copystring(name, filename);
                 concatstring(name, ":");
-                concatstring(name, &str[a.name]);
+                concatstring(name, iqmstring(hdr, buf, a.name));
                 skelanimspec *sa = skel->findskelanim(name);
                 if(sa) continue;
                 sa = &skel->addskelanim(name);
@@ -330,9 +398,10 @@ struct iqm : skelloader<iqm>
             if(f->read(&hdr, sizeof(hdr)) != sizeof(hdr) || memcmp(hdr.magic, "INTERQUAKEMODEL", sizeof(hdr.magic))) goto error;
             lilswap(&hdr.version, (sizeof(hdr) - sizeof(hdr.magic))/sizeof(uint));
             if(hdr.version != 2) goto error;
-            if(hdr.filesize > (16<<20)) goto error; // sanity check... don't load files bigger than 16 MB
+            if(hdr.filesize < sizeof(hdr) || hdr.filesize > (16<<20)) goto error; // sanity check... don't load files bigger than 16 MB
             buf = new (false) uchar[hdr.filesize];
             if(!buf || f->read(buf + sizeof(hdr), hdr.filesize - sizeof(hdr)) != hdr.filesize - sizeof(hdr)) goto error;
+            if(!checkiqm(hdr, buf)) { conoutf(CON_ERROR, "iqm: %s is corrupted", filename); goto error; }
 
             if(doloadmesh && !loadiqmmeshes(filename, hdr, buf)) goto error;
             if(doloadanim && !loadiqmanims(filename, hdr, buf)) goto error;
