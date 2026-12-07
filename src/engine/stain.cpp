@@ -132,10 +132,9 @@ struct stainbuffer
         }
         else if(endvert < startvert) count += endvert;
 
-        const stainvert *ptr = 0;
-        gle::vertexpointer(sizeof(stainvert), ptr->pos.v);
-        gle::texcoord0pointer(sizeof(stainvert), ptr->tc.v);
-        gle::colorpointer(sizeof(stainvert), ptr->color.v);
+        gle::vertexpointer(sizeof(stainvert), vertexoffset(&stainvert::pos));
+        gle::texcoord0pointer(sizeof(stainvert), vertexoffset(&stainvert::tc));
+        gle::colorpointer(sizeof(stainvert), vertexoffset(&stainvert::color));
 
         glDrawArrays(GL_TRIANGLES, 0, count);
         xtravertsva += count;

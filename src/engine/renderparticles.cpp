@@ -804,10 +804,9 @@ struct varenderer : partrenderer
         glBindTexture(GL_TEXTURE_2D, tex->id);
 
         gle::bindvbo(vbo);
-        const partvert *ptr = 0;
-        gle::vertexpointer(sizeof(partvert), ptr->pos.v);
-        gle::texcoord0pointer(sizeof(partvert), ptr->tc.v);
-        gle::colorpointer(sizeof(partvert), ptr->color.v);
+        gle::vertexpointer(sizeof(partvert), vertexoffset(&partvert::pos));
+        gle::texcoord0pointer(sizeof(partvert), vertexoffset(&partvert::tc));
+        gle::colorpointer(sizeof(partvert), vertexoffset(&partvert::color));
         gle::enablevertex();
         gle::enabletexcoord0();
         gle::enablecolor();

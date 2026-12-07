@@ -290,11 +290,10 @@ void rendergrass()
 
     gle::bindvbo(grassvbo);
 
-    const grassvert *ptr = 0;
-    gle::vertexpointer(sizeof(grassvert), ptr->pos.v);
-    gle::colorpointer(sizeof(grassvert), ptr->color.v);
-    gle::texcoord0pointer(sizeof(grassvert), ptr->tc.v);
-    gle::tangentpointer(sizeof(grassvert), ptr->bounds.v, GL_BYTE);
+    gle::vertexpointer(sizeof(grassvert), vertexoffset(&grassvert::pos));
+    gle::colorpointer(sizeof(grassvert), vertexoffset(&grassvert::color));
+    gle::texcoord0pointer(sizeof(grassvert), vertexoffset(&grassvert::tc));
+    gle::tangentpointer(sizeof(grassvert), vertexoffset(&grassvert::bounds), GL_BYTE);
     gle::enablevertex();
     gle::enablecolor();
     gle::enabletexcoord0();

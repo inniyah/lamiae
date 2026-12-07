@@ -328,20 +328,19 @@ struct vertmodel : animmodel
         template<class T>
         void bindvbo(const animstate *as, part *p, vbocacheentry &vc)
         {
-            T *vverts = 0;
-            bindpos(ebuf, vc.vbuf, &vverts->pos, vertsize);
+            bindpos(ebuf, vc.vbuf, vertexoffset(&T::pos), vertsize);
             if(as->cur.anim&ANIM_NOSKIN)
             {
                 if(enabletangents) disabletangents();
 
-                if(p->alphatested()) bindtc(&vverts->tc, vertsize);
+                if(p->alphatested()) bindtc(vertexoffset(&T::tc), vertsize);
                 else if(enabletc) disabletc();
             }
             else
             {
-                bindtangents(&vverts->tangent, vertsize);
+                bindtangents(vertexoffset(&T::tangent), vertsize);
 
-                bindtc(&vverts->tc, vertsize);
+                bindtc(vertexoffset(&T::tc), vertsize);
             }
             if(enablebones) disablebones();
         }

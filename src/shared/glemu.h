@@ -1,6 +1,14 @@
 // an offset of n elements into the bound buffer object, for GL calls that take it as a pointer
 template<class T> static inline T *bufferoffset(size_t n) { return reinterpret_cast<T *>(n*sizeof(T)); }
 
+// where a member lies in a vertex at the start of the bound buffer object, for GL calls that take it as a pointer;
+// measured on a real object instead of through a null pointer, which is undefined behaviour
+template<class T, class M> static inline M *vertexoffset(M T::*member)
+{
+    static const T sample = T();
+    return reinterpret_cast<M *>((const char *)&(sample.*member) - (const char *)&sample);
+}
+
 namespace gle
 {
     enum

@@ -641,8 +641,7 @@ void renderoutline()
         {
             gle::bindvbo(va->vbuf);
             gle::bindebo(va->ebuf);
-            const vertex *ptr = 0;
-            gle::vertexpointer(sizeof(vertex), ptr->pos.v);
+            gle::vertexpointer(sizeof(vertex), vertexoffset(&vertex::pos));
         }
 
         if(va->texs && va->occluded < OCCLUDE_GEOM)
@@ -698,8 +697,7 @@ void renderblendbrush(GLuint tex, float x, float y, float w, float h)
         {
             gle::bindvbo(va->vbuf);
             gle::bindebo(va->ebuf);
-            const vertex *ptr = 0;
-            gle::vertexpointer(sizeof(vertex), ptr->pos.v);
+            gle::vertexpointer(sizeof(vertex), vertexoffset(&vertex::pos));
         }
 
         drawvatris(va, 3*va->tris, 0);
@@ -1054,8 +1052,7 @@ void rendershadowmapworld()
         {
             gle::bindvbo(va->vbuf);
             gle::bindebo(va->ebuf);
-            const vertex *ptr = 0;
-            gle::vertexpointer(sizeof(vertex), ptr->pos.v);
+            gle::vertexpointer(sizeof(vertex), vertexoffset(&vertex::pos));
         }
 
         if(!smnodraw) drawvatris(va, 3*va->tris, 0);
@@ -1073,8 +1070,7 @@ void rendershadowmapworld()
             {
                 gle::bindvbo(va->vbuf);
                 gle::bindebo(va->skybuf);
-                const vertex *ptr = 0;
-                gle::vertexpointer(sizeof(vertex), ptr->pos.v);
+                gle::vertexpointer(sizeof(vertex), vertexoffset(&vertex::pos));
             }
 
             if(!smnodraw) drawvaskytris(va);
@@ -1367,14 +1363,13 @@ static void changevbuf(renderstate &cur, int pass, vtxarray *va)
     gle::bindebo(va->ebuf);
     cur.vbuf = va->vbuf;
 
-    vertex *vdata = (vertex *)0;
-    gle::vertexpointer(sizeof(vertex), vdata->pos.v);
+    gle::vertexpointer(sizeof(vertex), vertexoffset(&vertex::pos));
 
     if(pass==RENDERPASS_GBUFFER || pass==RENDERPASS_RSM || pass==RENDERPASS_SMALPHA)
     {
-        gle::normalpointer(sizeof(vertex), vdata->norm.v, GL_BYTE);
-        gle::texcoord0pointer(sizeof(vertex), vdata->tc.v);
-        gle::tangentpointer(sizeof(vertex), vdata->tangent.v, GL_BYTE);
+        gle::normalpointer(sizeof(vertex), vertexoffset(&vertex::norm), GL_BYTE);
+        gle::texcoord0pointer(sizeof(vertex), vertexoffset(&vertex::tc));
+        gle::tangentpointer(sizeof(vertex), vertexoffset(&vertex::tangent), GL_BYTE);
     }
 }
 
@@ -1946,8 +1941,7 @@ void renderrsmgeom(bool dyntex)
             {
                 gle::bindvbo(va->vbuf);
                 gle::bindebo(va->skybuf);
-                const vertex *ptr = 0;
-                gle::vertexpointer(sizeof(vertex), ptr->pos.v);
+                gle::vertexpointer(sizeof(vertex), vertexoffset(&vertex::pos));
             }
 
             drawvaskytris(va);
@@ -2059,8 +2053,7 @@ void renderrefractmask()
         {
             gle::bindvbo(va->vbuf);
             gle::bindebo(va->ebuf);
-            const vertex *ptr = 0;
-            gle::vertexpointer(sizeof(vertex), ptr->pos.v);
+            gle::vertexpointer(sizeof(vertex), vertexoffset(&vertex::pos));
         }
 
         drawvatris(va, 3*va->refracttris, 3*(va->tris + va->blendtris + va->alphabacktris + va->alphafronttris));
@@ -2165,8 +2158,7 @@ bool renderexplicitsky(bool outline)
             }
             gle::bindvbo(va->vbuf);
             gle::bindebo(va->skybuf);
-            const vertex *ptr = 0;
-            gle::vertexpointer(sizeof(vertex), ptr->pos.v);
+            gle::vertexpointer(sizeof(vertex), vertexoffset(&vertex::pos));
         }
         drawvaskytris(va);
         xtraverts += va->sky;
@@ -2319,11 +2311,10 @@ static void changevbuf(decalrenderer &cur, int pass, vtxarray *va)
     gle::bindebo(va->decalbuf);
     cur.vbuf = va->vbuf;
 
-    vertex *vdata = (vertex *)0;
-    gle::vertexpointer(sizeof(vertex), vdata->pos.v);
-    gle::normalpointer(sizeof(vertex), vdata->norm.v, GL_BYTE, 4);
-    gle::texcoord0pointer(sizeof(vertex), vdata->tc.v, GL_FLOAT, 3);
-    gle::tangentpointer(sizeof(vertex), vdata->tangent.v, GL_BYTE);
+    gle::vertexpointer(sizeof(vertex), vertexoffset(&vertex::pos));
+    gle::normalpointer(sizeof(vertex), vertexoffset(&vertex::norm), GL_BYTE, 4);
+    gle::texcoord0pointer(sizeof(vertex), vertexoffset(&vertex::tc), GL_FLOAT, 3);
+    gle::tangentpointer(sizeof(vertex), vertexoffset(&vertex::tangent), GL_BYTE);
 }
 
 static void changebatchtmus(decalrenderer &cur, int pass, decalbatch &b)
