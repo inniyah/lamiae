@@ -119,6 +119,34 @@ def levels():
     return "levels: ok"
 
 
+def mesh():
+    import tempfile
+    t = lm.TerrainMesh(lambda x, y: 100 + x / 8.0, area=(0, 0, 64, 32), tile=32, grid=8)
+    t.material("textures/a.png", lambda x, y, z, slope: z < 102, spec=20)
+    t.material("textures/b.png", normalmap="textures/b_nm.png")
+    with tempfile.TemporaryDirectory() as root:
+        models = t.write(root, "gen/m")
+        assert models == [("gen/m/tile_0_0", 0, 0), ("gen/m/tile_32_0", 32, 0)], models
+        d = os.path.join(root, "media", "models", "gen", "m", "tile_0_0")
+        cfg = open(os.path.join(d, "obj.cfg")).read()
+        # textures relative to the model's folder: media/models/gen/m/tile_0_0 -> media
+        for line in ['objskin terrain0 "../../../../textures/a.png"', "objspec terrain0 20",
+                     'objbumpmap terrain1 "../../../../textures/b_nm.png"',
+                     "objspec terrain1 0", "objtricollide collide"]:
+            assert line in cfg, (line, cfg)
+        obj = open(os.path.join(d, "tris.obj")).read().split("\n")
+        groups = [l for l in obj if l.startswith("g ")]
+        assert groups == ["g terrain0", "g terrain1", "g collide"], groups
+        faces = [l for l in obj if l.startswith("f ")]
+        # 4x4 cells of two triangles, once drawn and once to collide with
+        assert len(faces) == 2 * 4 * 4 * 2, len(faces)
+    m = lm.Map.new(1024)
+    ents = m.add_models(models, first=3)
+    assert [e.attrs[0] for e in ents] == [3, 4] and ents[1].pos[0] == 32
+    assert lm.mapmodel_cfg(models, 3) == 'mmodel "gen/m/tile_0_0" // 3\nmmodel "gen/m/tile_32_0" // 4\n'
+    return "mesh: ok"
+
+
 def main(paths):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if not paths:
@@ -133,6 +161,7 @@ def main(paths):
     print(edits())
     print(slopes())
     print(levels())
+    print(mesh())
     return 1 if failed else 0
 
 

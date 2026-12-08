@@ -72,6 +72,31 @@ What to know:
 * **Entities**: `type` is a number or a name from `ENTITY_TYPES` (engine and
   RPG types); `name` is the RPG definition the entity spawns.
 
+**Smooth terrain as a mesh.** `TerrainMesh` turns a height function into
+tiles of OBJ models with no steps at all, which the player walks on through
+their triangles:
+
+```python
+t = lm.TerrainMesh(height, area=(0, 0, 1024, 1024), tile=256, grid=8)
+t.material("textures/pk02/pk02_sand01_C.png", lambda x, y, z, slope: z < 150,
+           normalmap="textures/pk02/pk02_sand01_N.png")
+t.material("textures/blindabuser/ba_rock_new.png", lambda x, y, z, slope: slope > 34)
+t.material("textures/blindabuser/ba_grass_new.png")         # everything else
+models = t.write(".", "generated/mymap")                     # media/models/generated/mymap/...
+m.add_models(models)                                         # one mapmodel entity per tile
+art = "mapmodelreset\n" + lm.mapmodel_cfg(models)             # for the map's -art.cfg
+```
+
+Each triangle takes the first material whose test passes (world x, y, z of
+its middle and its slope in degrees), so borders between textures are
+jagged at the grid's scale. Materials are matte unless given `spec=`
+(percent). Model textures show their own colours as they are, so a texture
+that looks right on cubes may look too bright here. The mesh is not part of
+the map's cubes: in the editor it is a map model (you can move or delete
+the tiles, not reshape them) and texture blending doesn't apply to it. The
+minimap does show it. It costs a few tenths of a millisecond a frame more
+than cubes.
+
 **Seeing changes at once.** In the engine, `/mapwatch 1` reloads the current
 map whenever its file changes, keeping where you stand and look (and edit
 mode); `/reloadmap` does it once. Run your script, look at the result,
@@ -85,10 +110,8 @@ Examples:
   next to where the player starts in the village.
 * `examples/hills.py` makes rolling hills with a lake from a height
   function; `examples/levels.py` makes the same hills by levels, without
-  steps; `examples/hills_mesh.py` makes them as a smooth mesh in 16 tiles
-  of OBJ models, which the player walks on through triangle collision.
-  The mesh is not part of the map's cubes: the editor's tools, texture
-  blending and the minimap don't see it.
+  steps; `examples/hills_mesh.py` makes them as a smooth mesh (see below),
+  with grass on the flat, rock on the slopes and sand by the water.
 * `bench_terrain.sh` builds the three and prints the frame rate of each at
   the same spot.
 

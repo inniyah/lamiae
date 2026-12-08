@@ -45,10 +45,13 @@ grid of the size you work at, as in the editor.
 """
 
 import gzip
+import math
+import os
 import struct
 
 __all__ = [
-    "Map", "Cube", "Entity", "MapError",
+    "Map", "Cube", "Entity", "MapError", "TerrainMesh", "levels_from", "limit_slopes",
+    "mapmodel_cfg",
     "MAT_AIR", "MAT_WATER", "MAT_LAVA", "MAT_GLASS", "MAT_NOCLIP", "MAT_CLIP",
     "MAT_GAMECLIP", "MAT_DEATH", "MAT_NOGI", "MAT_ALPHA",
     "ENTITY_TYPES", "DEFAULT_SKY", "DEFAULT_GEOM",
@@ -789,9 +792,152 @@ class Map:
         self.entities.append(e)
         return e
 
+    def add_models(self, models, first=0, z=0):
+        """Place map models: models is a list of (name, x, y), as returned
+        by TerrainMesh.write(), and the model of each is number first + its
+        position in the list in the map's -art.cfg (see mapmodel_cfg())."""
+        return [self.add_entity("mapmodel", (x, y, z), [first + i, 0, 0, 0, 0])
+                for i, (name, x, y) in enumerate(models)]
+
     def entities_of(self, type):
         t = ENTITY_TYPES[type] if isinstance(type, str) else type
         return [e for e in self.entities if e.type == t]
+
+
+class TerrainMesh:
+    """Smooth terrain as a mesh: tiles of OBJ models that the engine draws
+    and collides with by their triangles, placed in the map as map models.
+
+        t = lm.TerrainMesh(height, area=(0, 0, 1024, 1024))
+        t.material("textures/pk02/pk02_sand01_C.png", lambda x, y, z, slope: z < 150)
+        t.material("textures/blindabuser/ba_rock_new.png", lambda x, y, z, slope: slope > 25)
+        t.material("textures/blindabuser/ba_grass_new.png")       # everything else
+        models = t.write("/path/to/lamiae", "generated/mymap")
+        m.add_models(models)            # and mapmodel_cfg(models) in the -art.cfg
+
+    height takes world x and y and returns world z. The area is cut in tiles
+    of tile units, so the engine can skip those out of view, with a vertex
+    every grid units. Each triangle takes the first material whose test
+    passes for its middle (x, y, z and its slope in degrees); a material
+    without a test takes the rest. Textures are paths under media/, as in a
+    map's -art.cfg; a material may also have a normal map and some shine.
+    Boundaries between materials follow the triangles, so they are jagged at
+    the grid's scale; a finer grid makes them smoother.
+
+    Unlike cubes, the mesh is not part of the map's geometry: the editor can't
+    reshape it and texture blending doesn't apply. It costs a little more to
+    draw than cubes (a few tenths of a millisecond a frame, measured with
+    tools/bench_terrain.sh).
+    """
+
+    def __init__(self, height, area=(0, 0, 1024, 1024), tile=256, grid=8, texscale=64.0):
+        self.height = height
+        self.area = tuple(int(v) for v in area)
+        self.tile = int(tile)
+        self.grid = int(grid)
+        self.texscale = float(texscale)
+        self.materials = []
+        if self.tile % self.grid:
+            raise MapError("tile must be a whole number of grid steps")
+
+    def material(self, texture, when=None, normalmap=None, spec=0):
+        """Add a material; spec is its shine in percent (models default to
+        100, too much for ground; 0 makes it matte)."""
+        self.materials.append((texture, when, normalmap, spec))
+        return self
+
+    def normal(self, x, y, e=1.0):
+        dx = (self.height(x + e, y) - self.height(x - e, y)) / (2 * e)
+        dy = (self.height(x, y + e) - self.height(x, y - e)) / (2 * e)
+        l = math.sqrt(dx * dx + dy * dy + 1.0)
+        return (-dx / l, -dy / l, 1.0 / l)
+
+    def write(self, root, name):
+        """Write the tiles under root/media/models/name/ and return them as a
+        list of (model name, x, y) for Map.add_models() and mapmodel_cfg()."""
+        if not self.materials:
+            raise MapError("a terrain mesh needs at least one material")
+        x0, y0, x1, y1 = self.area
+        models = []
+        for ty in range(y0, y1, self.tile):
+            for tx in range(x0, x1, self.tile):
+                model = "%s/tile_%d_%d" % (name.strip("/"), tx, ty)
+                d = os.path.join(root, "media", "models", model)
+                os.makedirs(d, exist_ok=True)
+                self._write_tile(d, model, tx, ty, min(self.tile, x1 - tx), min(self.tile, y1 - ty))
+                models.append((model, tx, ty))
+        return models
+
+    def _write_tile(self, d, model, ox, oy, w, h):
+        # the engine reads OBJ's (x, y, z) as its (z, -x, y): write (-y, z, x)
+        def objvec(x, y, z):
+            return "%.4f %.4f %.4f" % (-y, z, x)
+
+        nx, ny = w // self.grid, h // self.grid
+        heights = {}
+        lines = ["# terrain tile at (%d, %d), written by lamiaemap.TerrainMesh" % (ox, oy)]
+        for j in range(ny + 1):
+            for i in range(nx + 1):
+                x, y = ox + i * self.grid, oy + j * self.grid
+                z = heights[(i, j)] = self.height(x, y)
+                lines.append("v " + objvec(x - ox, y - oy, z))
+                lines.append("vt %.4f %.4f" % (x / self.texscale, y / self.texscale))
+                lines.append("vn " + objvec(*self.normal(x, y)))
+
+        groups = [[] for _ in self.materials]
+        allfaces = []
+        for j in range(ny):
+            for i in range(nx):
+                a = j * (nx + 1) + i + 1  # OBJ counts from 1
+                b, c, dd = a + 1, a + nx + 1, a + nx + 2
+                for tri, cells in (((a, c, b), ((i, j), (i, j + 1), (i + 1, j))),
+                                   ((b, c, dd), ((i + 1, j), (i, j + 1), (i + 1, j + 1)))):
+                    pts = [(ox + ci * self.grid, oy + cj * self.grid, heights[(ci, cj)]) for ci, cj in cells]
+                    allfaces.append(tri)
+                    groups[self._pick(pts)].append(tri)
+
+        def facelines(faces):
+            return ["f %d/%d/%d %d/%d/%d %d/%d/%d" % (p, p, p, q, q, q, r, r, r) for p, q, r in faces]
+
+        cfg = ["objload tris.obj"]
+        up = "../" * (model.count("/") + 2)  # from media/models/<model>/ back to media/
+        for k, faces in enumerate(groups):
+            if not faces:
+                continue
+            texture, _, normalmap, spec = self.materials[k]
+            lines.append("g terrain%d" % k)
+            lines += facelines(faces)
+            cfg.append('objskin terrain%d "%s%s"' % (k, up, texture))
+            if normalmap:
+                cfg.append('objbumpmap terrain%d "%s%s"' % (k, up, normalmap))
+            cfg.append("objspec terrain%d %d" % (k, spec))
+        lines.append("g collide")       # the same triangles once more, only to collide with
+        lines += facelines(allfaces)
+        cfg.append("objtricollide collide")
+
+        with open(os.path.join(d, "tris.obj"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+        with open(os.path.join(d, "obj.cfg"), "w") as f:
+            f.write("\n".join(cfg) + "\n")
+
+    def _pick(self, pts):
+        (ax, ay, az), (bx, by, bz), (cx, cy, cz) = pts
+        ux, uy, uz = bx - ax, by - ay, bz - az
+        vx, vy, vz = cx - ax, cy - ay, cz - az
+        n = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+        l = math.sqrt(sum(c * c for c in n)) or 1.0
+        slope = math.degrees(math.acos(min(1.0, abs(n[2]) / l)))
+        x, y, z = (ax + bx + cx) / 3.0, (ay + by + cy) / 3.0, (az + bz + cz) / 3.0
+        for k, (_, when, _, _) in enumerate(self.materials):
+            if when is None or when(x, y, z, slope):
+                return k
+        return len(self.materials) - 1
+
+
+def mapmodel_cfg(models, first=0):
+    """The mmodel lines for a map's -art.cfg, after its mapmodelreset, so
+    that model number first + i is models[i]."""
+    return "".join('mmodel "%s" // %d\n' % (name, first + i) for i, (name, _, _) in enumerate(models))
 
 
 def levels_from(height, lo, cells, step=8, size=16):
