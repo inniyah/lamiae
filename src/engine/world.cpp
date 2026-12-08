@@ -76,6 +76,32 @@ static inline void mmcollisionbox(const entity &e, model *m, vec &center, vec &r
     transformbb(e, center, radius);
 }
 
+// grows the box to hold every map model, as placed, scaled and turned
+void mapmodelbounds(ivec &bbmin, ivec &bbmax)
+{
+    const vector<extentity *> &ents = entities::getents();
+    loopv(ents)
+    {
+        extentity &e = *ents[i];
+        if(e.type != ET_MAPMODEL) continue;
+        model *m = loadmapmodel(e.attr[0]);
+        if(!m) continue;
+        vec center, radius;
+        mmboundbox(e, m, center, radius);
+        center.add(e.o);
+        loopk(3)
+        {
+            bbmin[k] = min(bbmin[k], int(floor(center[k] - radius[k])));
+            bbmax[k] = max(bbmax[k], int(ceil(center[k] + radius[k])));
+        }
+    }
+    loopk(3)
+    {
+        bbmin[k] = clamp(bbmin[k], 0, worldsize);
+        bbmax[k] = clamp(bbmax[k], 0, worldsize);
+    }
+}
+
 static inline void decalboundbox(const entity &e, DecalSlot &s, vec &center, vec &radius)
 {
     float size = max(float(e.attr[4]), 1.0f);

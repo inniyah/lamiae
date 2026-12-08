@@ -2144,6 +2144,9 @@ void drawminimap()
             bbmax[k] = max(bbmax[k], va->geommax[k]);
         }
     }
+    // map models count too: a terrain made of models can rise far above
+    // the cubes, and the camera would end up under it
+    mapmodelbounds(bbmin, bbmax);
     if(minimapclip)
     {
         ivec clipmin(worldsize, worldsize, worldsize), clipmax(0, 0, 0);

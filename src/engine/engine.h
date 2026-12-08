@@ -664,6 +664,8 @@ extern int getattrnum(int type);
 
 extern void resetmap();
 
+extern void mapmodelbounds(ivec &bbmin, ivec &bbmax);
+
 // worldio
 extern void watchmapfile();
 extern void checkmapwatch();
