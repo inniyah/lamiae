@@ -46,8 +46,14 @@ What to know:
   `-art.cfg`. Faces are `-x +x -y +y -z +z`; `+z` is the top.
 * **Slopes** work like pushing corners in the editor: `ramp`, `heightfield`
   and `shape` set the four top corners of cubes, in eighths of the cube
-  (for cubes of 16, steps of 2 units). Smaller cubes give smoother terrain
-  and more cubes.
+  (for cubes of 16, steps of 2 units).
+* **Terrain has small steps** where a slope crosses from one layer of cubes
+  to the next: a cube has eight corners and can't be "sloped, then flat",
+  so the slope is cut at its edge. Terrain shaped in the editor has the
+  same. `heightfield(..., minsize=4)` splits those cubes to make the steps
+  smaller, at the price of many more cubes. A ramp is exact when it crosses
+  each layer at a cube's edge: the one above rises 16 units every 32, so
+  with cubes of 16 it does.
 * **Deformed cubes** (slopes and corners, from here or from the editor) are
   kept, but an edit can't cut through one; `MapError` says which and where.
 * **After geometry edits** the saved map leaves out merged faces and the

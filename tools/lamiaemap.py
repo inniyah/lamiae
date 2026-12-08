@@ -557,10 +557,12 @@ class Map:
         self._edit(lo, hi, apply)
 
     def set_material(self, lo, hi, material):
-        """Set the material of the box (MAT_WATER, MAT_DEATH, MAT_CLIP...)."""
+        """Set the material of the box (MAT_WATER, MAT_DEATH, MAT_CLIP...).
+        A deformed cube the box only partly covers gets it too: a cube has
+        one material, and changing it doesn't change the shape."""
         def apply(c):
             c.material = material
-        self._edit(lo, hi, apply)
+        self._edit(lo, hi, apply, partial=apply)
 
     def set_texture(self, lo, hi, tex, faces=None):
         """Change face textures in the box: faces is a list of face indices
@@ -574,33 +576,61 @@ class Map:
                 c.tex[i] = tex
         self._edit(lo, hi, apply, keep_shape=True)
 
-    def heightfield(self, lo, hi, height, tex=DEFAULT_GEOM, size=16):
+    def heightfield(self, lo, hi, height, tex=DEFAULT_GEOM, size=16, minsize=None):
         """Shape terrain in the box: below height(x, y) solid, above it empty.
 
-        The box is cut in columns of cubes of the given size; each cube the
-        surface crosses gets its four top corners at the surface, rounded to
-        eighths of the cube (the engine's resolution), as when pushing
-        corners in the editor. height takes world x, y and returns world z.
+        The box is cut in cubes of the given size. A cube the surface crosses
+        gets its four top corners on the surface, rounded to eighths of the
+        cube (the engine's resolution), as when pushing corners in the
+        editor. height takes world x and y and returns world z.
+
+        A cube can only slope between its floor and its ceiling: where the
+        surface goes through either, the slope is cut at the cube's edge and
+        the cube above or below takes the rest, which leaves a small step
+        along the line where the surface crosses the layers of cubes. That is
+        a limit of the engine's geometry (a cube has eight corners), and
+        terrain shaped in the editor has it too. Giving minsize (smaller than
+        size) splits those cubes in 8 down to that size: the steps get
+        smaller and more numerous, and the map grows a lot.
         """
+        if minsize is None:
+            minsize = size
         lo = [int(v) for v in lo]
         hi = [int(v) for v in hi]
-        if size < 1 or size & (size - 1):
-            raise MapError("size must be a power of two")
+        for v in (size, minsize):
+            if v < 1 or v & (v - 1):
+                raise MapError("size and minsize must be powers of two")
         texs = _expand_tex(tex)
         self.geometry_changed = True
+        cache = {}
+
+        def h(x, y):
+            v = cache.get((x, y))
+            if v is None:
+                v = cache[(x, y)] = height(x, y)
+            return v
+
+        def cell(x, y, z, s):
+            corners = [h(x + dx, y + dy) for dy in (0, s) for dx in (0, s)]
+            box = ((x, y, z), (x + s, y + s, z + s))
+            if min(corners) >= z + s:
+                self.fill(*box, tex=texs)
+            elif max(corners) <= z:
+                self.carve(*box)
+            elif min(corners) >= z and max(corners) <= z + s or s <= minsize:
+                eighths = [max(0, min(8, int(round((c - z) * 8.0 / s)))) for c in corners]
+                self.shape(box[0], s, eighths, tex=texs)
+            else:
+                half = s >> 1
+                for dz in (0, half):
+                    for dy in (0, half):
+                        for dx in (0, half):
+                            cell(x + dx, y + dy, z + dz, half)
+
         for x in range(lo[0], hi[0], size):
             for y in range(lo[1], hi[1], size):
-                corners = [height(x + dx, y + dy) for dy in (0, size) for dx in (0, size)]
-                top, bottom = max(corners), min(corners)
                 for z in range(lo[2], hi[2], size):
-                    box = ((x, y, z), (x + size, y + size, z + size))
-                    if z + size <= bottom:
-                        self.fill(*box, tex=texs)
-                    elif z >= top:
-                        self.carve(*box)
-                    else:
-                        eighths = [max(0, min(8, int(round((h - z) * 8.0 / size)))) for h in corners]
-                        self.shape(box[0], size, eighths, tex=texs)
+                    cell(x, y, z, size)
 
     def ramp(self, lo, hi, rising="+x", tex=DEFAULT_GEOM, size=16):
         """A solid ramp filling the box, its top going from lo's z to hi's z
@@ -655,7 +685,7 @@ class Map:
                         self.geometry_changed = True
         merge(self.root)
 
-    def _edit(self, lo, hi, apply, keep_shape=False):
+    def _edit(self, lo, hi, apply, keep_shape=False, partial=None):
         lo = [int(v) for v in lo]
         hi = [int(v) for v in hi]
         if any(h <= l for l, h in zip(lo, hi)):
@@ -683,6 +713,10 @@ class Map:
                     apply(c)
                     continue
                 if c.children is None:
+                    if c.kind == _NORMAL and partial:
+                        c.rawflags = None
+                        partial(c)
+                        continue
                     if c.kind == _NORMAL:
                         raise MapError("the box cuts through the deformed cube of size %d at (%d, %d, %d); "
                                        "edit it as a whole" % (size, x, y, z))
