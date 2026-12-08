@@ -28,6 +28,7 @@ namespace view
 	FVAR(camheight, -1024, 0, 1024);   // that point is this far above the player's eyes
 	VAR(camsmooth, 0, 100, 10000);     // milliseconds to cover most of the way to the player; 0 snaps
 	VAR(camcollide, 0, 0, 1);          // pull the camera in front of walls
+	FVAR(camradius, 0, 4, 64);         // with camcollide, how far it keeps from them
 	FVAR(camturnspeed, 0, 0, 10);      // mouse turns the follow camera around the player; 0 keeps it fixed
 
 	// Movement profiles
@@ -130,8 +131,24 @@ namespace view
 		float dist = camdist;
 		if(camcollide && dist > 0)
 		{
-			float hit = raycube(camfocus, vec(dir).neg(), dist, RAY_CLIPMAT|RAY_POLY);
-			dist = clamp(hit - 2, 0.0f, dist);
+			// a thin cone of rays rather than one, so that a slope passing
+			// beside the camera doesn't cut through the view
+			vec back = vec(dir).neg(), right, up;
+			right.cross(dir, vec(0, 0, 1));
+			if(right.iszero()) right = vec(1, 0, 0);
+			right.normalize();
+			up.cross(right, dir).normalize();
+			float limit = dist;
+			loopi(5)
+			{
+				vec to = vec(back).mul(dist);
+				if(i) to.add(vec(i < 3 ? right : up).mul(i&1 ? camradius : -camradius));
+				float len = to.magnitude();
+				if(len <= 0) continue;
+				float hit = raycube(camfocus, to.div(len), len, RAY_CLIPMAT|RAY_POLY);
+				if(hit < len) limit = min(limit, dist*hit/len);
+			}
+			dist = clamp(limit - 2, 0.0f, dist);
 		}
 
 		tempcamera = *d;
