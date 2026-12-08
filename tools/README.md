@@ -87,15 +87,27 @@ m.add_models(models)                                         # one mapmodel enti
 art = "mapmodelreset\n" + lm.mapmodel_cfg(models)             # for the map's -art.cfg
 ```
 
-Each triangle takes the first material whose test passes (world x, y, z of
-its middle and its slope in degrees), so borders between textures are
-jagged at the grid's scale. Materials are matte unless given `spec=`
-(percent). Model textures show their own colours as they are, so a texture
-that looks right on cubes may look too bright here. The mesh is not part of
-the map's cubes: in the editor it is a map model (you can move or delete
-the tiles, not reshape them) and texture blending doesn't apply to it. The
-minimap does show it. It costs a few tenths of a millisecond a frame more
-than cubes.
+Up to four materials. At each point the first one whose test passes (world
+x, y, z and the slope in degrees) is used, and the engine blends them over
+`blend` units (12 by default) where they meet. Each tile gets a small weight
+map (`weights.png`, `weights=64` pixels a side) whose red, green, blue and
+alpha say how much of each material goes where. Materials are matte unless
+given `spec=` (percent). Model textures show their own colours as they are,
+so a texture that looks right on cubes may look too bright here. The mesh
+is not part of the map's cubes: in the editor it is a map model (you can
+move or delete the tiles, not reshape them) and the editor's texture
+blending doesn't apply to it. The minimap does show it. It costs a few
+tenths of a millisecond a frame more than cubes.
+
+Any OBJ model can blend textures the same way, with these lines in its
+`obj.cfg`:
+
+```
+objlayer <mesh> <n> <texture> [<normal map>] [<shine %>]   // n from 0 to 3
+objlayermap <mesh> <weights.png> <su> <sv> <ou> <ov>        // weights at texcoords * s + o
+```
+
+If one layer has a normal map, all need one.
 
 **Seeing changes at once.** In the engine, `/mapwatch 1` reloads the current
 map whenever its file changes, keeping where you stand and look (and edit

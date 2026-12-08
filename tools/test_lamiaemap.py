@@ -121,7 +121,9 @@ def levels():
 
 def mesh():
     import tempfile
-    t = lm.TerrainMesh(lambda x, y: 100 + x / 8.0, area=(0, 0, 64, 32), tile=32, grid=8)
+    import zlib
+    t = lm.TerrainMesh(lambda x, y: 100 + x / 8.0, area=(0, 0, 64, 32), tile=32, grid=8,
+                       blend=0, weights=5)
     t.material("textures/a.png", lambda x, y, z, slope: z < 102, spec=20)
     t.material("textures/b.png", normalmap="textures/b_nm.png")
     with tempfile.TemporaryDirectory() as root:
@@ -129,17 +131,44 @@ def mesh():
         assert models == [("gen/m/tile_0_0", 0, 0), ("gen/m/tile_32_0", 32, 0)], models
         d = os.path.join(root, "media", "models", "gen", "m", "tile_0_0")
         cfg = open(os.path.join(d, "obj.cfg")).read()
-        # textures relative to the model's folder: media/models/gen/m/tile_0_0 -> media
-        for line in ['objskin terrain0 "../../../../textures/a.png"', "objspec terrain0 20",
-                     'objbumpmap terrain1 "../../../../textures/b_nm.png"',
-                     "objspec terrain1 0", "objtricollide collide"]:
+        # textures relative to the model's folder: media/models/gen/m/tile_0_0 -> media;
+        # a material without a normal map gets a flat one, as the engine needs all or none
+        for line in ['objlayer terrain 0 "../../../../textures/a.png" "../flat_n.png" 20',
+                     'objlayer terrain 1 "../../../../textures/b.png" "../../../../textures/b_nm.png" 0',
+                     "objlayermap terrain weights.png ", "objtricollide collide"]:
             assert line in cfg, (line, cfg)
+        assert os.path.exists(os.path.join(root, "media", "models", "gen", "m", "flat_n.png"))
         obj = open(os.path.join(d, "tris.obj")).read().split("\n")
         groups = [l for l in obj if l.startswith("g ")]
-        assert groups == ["g terrain0", "g terrain1", "g collide"], groups
+        assert groups == ["g terrain", "g collide"], groups
         faces = [l for l in obj if l.startswith("f ")]
         # 4x4 cells of two triangles, once drawn and once to collide with
         assert len(faces) == 2 * 4 * 4 * 2, len(faces)
+        # weights: 5x5 pixels, a pixel every 8 units; z < 102 for x < 16 takes a (red)
+        png = open(os.path.join(d, "weights.png"), "rb").read()
+        assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[16:24] == bytes([0, 0, 0, 5, 0, 0, 0, 5])
+        raw = zlib.decompress(png[png.index(b"IDAT") + 4:])
+        row = raw[1:1 + 5 * 4]
+        assert [row[i * 4] for i in range(5)] == [255, 255, 0, 0, 0], list(row)
+        assert [row[i * 4 + 1] for i in range(5)] == [0, 0, 255, 255, 255], list(row)
+        # texcoords of x = 8 (vt 8/64, read as 1 - v) land on the middle of pixel 1
+        k, _, ou, ov = [float(v) for v in cfg.split("objlayermap terrain weights.png ")[1].split()[:4]]
+        assert abs((8 / 64.0) * k + ou - 1.5 / 5) < 1e-6
+        assert abs((1 + 16 / 64.0) * k + ov - 2.5 / 5) < 1e-6
+    t2 = lm.TerrainMesh(lambda x, y: 0, area=(0, 0, 64, 64), tile=32, blend=16, weights=9)
+    t2.material("a", lambda x, y, z, slope: x < 32)
+    t2.material("b")
+    _, cols, rows, w = t2.weightmap()
+    assert (cols, rows) == (17, 17)
+    mid = w[0][8]
+    assert abs(mid[0] - 1) < 1e-9 and abs(mid[-1]) < 1e-9 and 0.2 < mid[8] < 0.8, mid
+    assert all(abs(w[0][r][c] + w[1][r][c] - 1) < 1e-9 for r in range(rows) for c in range(cols))
+    try:
+        for i in range(5):
+            t2.material("x%d" % i)
+        raise AssertionError("more than four materials should be refused")
+    except lm.MapError:
+        pass
     m = lm.Map.new(1024)
     ents = m.add_models(models, first=3)
     assert [e.attrs[0] for e in ents] == [3, 4] and ents[1].pos[0] == 32
