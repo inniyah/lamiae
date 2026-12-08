@@ -85,7 +85,12 @@ Examples:
   next to where the player starts in the village.
 * `examples/hills.py` makes rolling hills with a lake from a height
   function; `examples/levels.py` makes the same hills by levels, without
-  steps.
+  steps; `examples/hills_mesh.py` makes them as a smooth mesh in 16 tiles
+  of OBJ models, which the player walks on through triangle collision.
+  The mesh is not part of the map's cubes: the editor's tools, texture
+  blending and the minimap don't see it.
+* `bench_terrain.sh` builds the three and prints the frame rate of each at
+  the same spot.
 
 `test_lamiaemap.py` checks that every map in `games/` (or the ones given)
 comes back byte for byte, and tries the edits.
