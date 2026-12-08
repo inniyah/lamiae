@@ -75,8 +75,9 @@ struct animmodel : model
     {
         float spec, gloss, glow, glowdelta, glowpulse, fullbright, envmapmin, envmapmax, scrollu, scrollv, alphatest;
         vec color;
+        vec4 layermap, layerspec; // layered skins: weight map coords from texcoords (scale xy, offset zw), shine of each layer
 
-        shaderparams() : spec(1.0f), gloss(1), glow(3.0f), glowdelta(0), glowpulse(0), fullbright(0), envmapmin(0), envmapmax(0), scrollu(0), scrollv(0), alphatest(0.9f), color(1, 1, 1) {}
+        shaderparams() : spec(1.0f), gloss(1), glow(3.0f), glowdelta(0), glowpulse(0), fullbright(0), envmapmin(0), envmapmax(0), scrollu(0), scrollv(0), alphatest(0.9f), color(1, 1, 1), layermap(1, 1, 0, 0), layerspec(0, 0, 0, 0) {}
     };
 
     struct shaderparamskey
@@ -117,13 +118,29 @@ struct animmodel : model
             DOUBLE_SIDED = 1<<2
         };
 
+        enum { MAXLAYERS = 4 };
+
         part *owner;
         Texture *tex, *decal, *masks, *envmap, *normalmap;
+        // layered skins (terrain): tex holds the weight of each layer in its
+        // red, green, blue and alpha channels; the layers are drawn blended
+        Texture *layers[MAXLAYERS], *layernormals[MAXLAYERS];
+        int numlayers;
         Shader *shader, *rsmshader;
         int flags;
         shaderparamskey *key;
 
-        skin() : owner(0), tex(notexture), decal(NULL), masks(notexture), envmap(NULL), normalmap(NULL), shader(NULL), rsmshader(NULL), flags(CULL_FACE), key(NULL) {}
+        skin() : owner(0), tex(notexture), decal(NULL), masks(notexture), envmap(NULL), normalmap(NULL), numlayers(0), shader(NULL), rsmshader(NULL), flags(CULL_FACE), key(NULL)
+        {
+            loopi(MAXLAYERS) layers[i] = layernormals[i] = NULL;
+        }
+
+        bool layered() const { return numlayers > 0; }
+        bool layerbumpmapped() const
+        {
+            loopi(numlayers) if(!layernormals[i]) return false;
+            return layered();
+        }
 
         bool masked() const { return masks != notexture; }
         bool envmapped() const { return envmapmax>0; }
@@ -165,6 +182,11 @@ struct animmodel : model
             }
             LOCALPARAMF(maskscale, spec, gloss, curglow);
             if(envmapped()) LOCALPARAMF(envmapscale, envmapmin-envmapmax, envmapmax);
+            if(layered())
+            {
+                LOCALPARAM(layermap, layermap);
+                LOCALPARAM(layerspec, layerspec);
+            }
         }
 
         Shader *loadshader()
@@ -197,6 +219,18 @@ struct animmodel : model
 
             string opts;
             int optslen = 0;
+            if(layered())
+            {
+                opts[optslen++] = 'l';
+                opts[optslen++] = '0' + numlayers;
+                if(layerbumpmapped()) opts[optslen++] = 'n';
+                if(doublesided()) opts[optslen++] = 'c';
+                opts[optslen++] = '\0';
+
+                defformatstring(name, "model%s", opts);
+                shader = generateshader(name, "modelshader \"%s\"", opts);
+                return shader;
+            }
             if(alphatested())
             {
                 opts[optslen++] = 'a';
@@ -263,10 +297,12 @@ struct animmodel : model
                 return;
             }
             int activetmu = 0;
-            if(tex!=lasttex)
+            // bounced light of a layered skin takes the colour of its last layer, not of its weights
+            Texture *basetex = layered() && shadowmapping == SM_REFLECT ? layers[numlayers-1] : tex;
+            if(basetex!=lasttex)
             {
-                glBindTexture(GL_TEXTURE_2D, tex->id);
-                lasttex = tex;
+                glBindTexture(GL_TEXTURE_2D, basetex->id);
+                lasttex = basetex;
             }
             if(bumpmapped() && normalmap!=lastnormalmap)
             {
@@ -299,6 +335,21 @@ struct animmodel : model
                     glBindTexture(GL_TEXTURE_CUBE_MAP, emtex);
                     lastenvmaptex = emtex;
                 }
+            }
+            if(layered() && shadowmapping != SM_REFLECT)
+            {
+                // not cached: layered skins are few, and other passes use these units
+                loopi(numlayers)
+                {
+                    glActiveTexture_(GL_TEXTURE5 + i);
+                    glBindTexture(GL_TEXTURE_2D, layers[i]->id);
+                    if(layernormals[i])
+                    {
+                        glActiveTexture_(GL_TEXTURE9 + i);
+                        glBindTexture(GL_TEXTURE_2D, layernormals[i]->id);
+                    }
+                }
+                activetmu = 5;
             }
             if(activetmu != 0) glActiveTexture_(GL_TEXTURE0);
             setshader(b, as);
@@ -1881,6 +1932,31 @@ template<class MDL, class MESH> struct modelcommands
         loopskins(meshname, s, s.shader = lookupshaderbyname(shader));
     }
 
+    // layer index texture [normalmap] [shine percent]: the mesh's skin becomes
+    // the weight map, its red channel for layer 0, green 1, blue 2, alpha 3
+    static void setlayer(char *meshname, int *index, char *tex, char *normalmap, float *spec)
+    {
+        if(*index < 0 || *index >= skin::MAXLAYERS) { conoutf(CON_ERROR, "layer %d out of range (0 to %d)", *index, skin::MAXLAYERS-1); return; }
+        Texture *t = textureload(makerelpath(MDL::dir, tex), 0, true, false),
+                *n = *normalmap ? textureload(makerelpath(MDL::dir, normalmap), 0, true, true) : NULL;
+        float shine = *spec > 0 ? *spec/100.0f : 0.0f;
+        loopskins(meshname, s,
+        {
+            s.layers[*index] = t;
+            s.layernormals[*index] = n;
+            s.layerspec[*index] = shine;
+            s.numlayers = max(s.numlayers, *index + 1);
+            loopi(s.numlayers) if(!s.layers[i]) s.layers[i] = notexture;
+        });
+    }
+
+    // the weight map, at texture coordinates * scale + offset; clamped at its edges
+    static void setlayermap(char *meshname, char *weights, float *scaleu, float *scalev, float *offsetu, float *offsetv)
+    {
+        Texture *t = textureload(makerelpath(MDL::dir, weights), 3, true, false);
+        loopskins(meshname, s, { s.tex = t; s.layermap = vec4(*scaleu, *scalev, *offsetu, *offsetv); });
+    }
+
     static void setscroll(char *meshname, float *scrollu, float *scrollv)
     {
         loopskins(meshname, s, { s.scrollu = *scrollu; s.scrollv = *scrollv; });
@@ -1932,6 +2008,8 @@ template<class MDL, class MESH> struct modelcommands
             modelcommand(setfullbright, "fullbright", "sf");
             modelcommand(setshader, "shader", "ss");
             modelcommand(setscroll, "scroll", "sff");
+            modelcommand(setlayer, "layer", "sissf");
+            modelcommand(setlayermap, "layermap", "ssffff");
             modelcommand(setnoclip, "noclip", "si");
             modelcommand(settricollide, "tricollide", "s");
         }
