@@ -23,7 +23,8 @@ Two layers:
 
 * An editing one: fill, carve, set_material and set_texture work on boxes,
   splitting cubes as needed; ramp, heightfield and shape slope the tops of
-  cubes as the editor does when pushing corners; entities and world variables are plain Python
+  cubes as the editor does when pushing corners; level_terrain builds
+  terrain by levels, Populous style, which has no steps at all; entities and world variables are plain Python
   objects. Editing geometry drops the precomputed surfaces and the PVS when
   saving, since they would no longer match; the engine rebuilds what it
   needs on load. Running /remip and /savemap in the engine afterwards merges
@@ -632,6 +633,53 @@ class Map:
                 for z in range(lo[2], hi[2], size):
                     cell(x, y, z, size)
 
+    def level_terrain(self, lo, levels, step=8, size=16, tex=DEFAULT_GEOM, top=None):
+        """Terrain made of levels, as in Populous: exact, with no steps.
+
+        levels is a grid of whole numbers, levels[i][j] being the height of
+        the corner at x = lo[0] + i * size, y = lo[1] + j * size, in levels
+        of step units above lo[2]. Corners that touch (diagonals included)
+        may differ by one level at most; limit_slopes() makes a grid so.
+        Every cell then slopes within a single layer of cubes, so each ramp
+        is exactly what the engine can draw. step must divide size, in
+        eighths of it: with cubes of 16, steps of 2, 4, 8 or 16. Everything
+        above the terrain, up to top (lo[2] + 32 levels by default), is
+        emptied.
+        """
+        if size < 1 or size & (size - 1):
+            raise MapError("size must be a power of two")
+        if step <= 0 or size % step or (step * 8) % size:
+            raise MapError("step must divide size into eighths: with cubes of %d, one of %s"
+                           % (size, ", ".join(str(size * k // 8) for k in (1, 2, 4, 8) if size * k % 8 == 0)))
+        nx, ny = len(levels) - 1, len(levels[0]) - 1
+        for i in range(nx + 1):
+            for j in range(ny + 1):
+                for di in (-1, 0, 1):
+                    for dj in (-1, 0, 1):
+                        a, b = i + di, j + dj
+                        if 0 <= a <= nx and 0 <= b <= ny and abs(levels[a][b] - levels[i][j]) > 1:
+                            raise MapError("corners (%d, %d) and (%d, %d) differ by more than one level; "
+                                           "use limit_slopes()" % (i, j, a, b))
+        texs = _expand_tex(tex)
+        x0, y0, z0 = (int(v) for v in lo)
+        if top is None:
+            top = z0 + 32 * step
+        if (z0 % size) or (x0 % size) or (y0 % size):
+            raise MapError("lo must lie on the grid of size %d" % size)
+        self.geometry_changed = True
+        for i in range(nx):
+            for j in range(ny):
+                x, y = x0 + i * size, y0 + j * size
+                corners = [levels[i][j], levels[i + 1][j], levels[i][j + 1], levels[i + 1][j + 1]]
+                heights = [z0 + k * step for k in corners]
+                layer = z0 + (min(heights) - z0) // size * size
+                if layer > z0:
+                    self.fill((x, y, z0), (x + size, y + size, layer), tex=texs)
+                eighths = [(h - layer) * 8 // size for h in heights]
+                self.shape((x, y, layer), size, eighths, tex=texs)
+                if layer + size < top:
+                    self.carve((x, y, layer + size), (x + size, y + size, top))
+
     def ramp(self, lo, hi, rising="+x", tex=DEFAULT_GEOM, size=16):
         """A solid ramp filling the box, its top going from lo's z to hi's z
         in the direction given ("+x", "-x", "+y" or "-y")."""
@@ -744,6 +792,35 @@ class Map:
     def entities_of(self, type):
         t = ENTITY_TYPES[type] if isinstance(type, str) else type
         return [e for e in self.entities if e.type == t]
+
+
+def levels_from(height, lo, cells, step=8, size=16):
+    """Sample height(x, y) (world units) at the corners of a grid of cells
+    and turn it into whole levels of step units above lo[2], for
+    level_terrain(). cells is (number of cells along x, along y)."""
+    x0, y0, z0 = lo
+    return [[int(round((height(x0 + i * size, y0 + j * size) - z0) / float(step)))
+             for j in range(cells[1] + 1)] for i in range(cells[0] + 1)]
+
+
+def limit_slopes(levels, lower=True):
+    """Make touching corners (diagonals included) differ by one level at
+    most, in place, as Populous does when you raise land. With lower, peaks
+    come down to their neighbours; otherwise valleys come up."""
+    nx, ny = len(levels), len(levels[0])
+    changed = True
+    while changed:
+        changed = False
+        for i in range(nx):
+            for j in range(ny):
+                near = [levels[a][b] for a in (i - 1, i, i + 1) for b in (j - 1, j, j + 1)
+                        if 0 <= a < nx and 0 <= b < ny and (a, b) != (i, j)]
+                v = levels[i][j]
+                v2 = min(v, min(near) + 1) if lower else max(v, max(near) - 1)
+                if v2 != v:
+                    levels[i][j] = v2
+                    changed = True
+    return levels
 
 
 def _expand_tex(tex):

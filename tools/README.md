@@ -20,6 +20,9 @@ m.ramp((160, 448, 128), (256, 576, 176), "+x", tex=3)    # top rises from z 128 
 m.heightfield((0, 0, 96), (1024, 1024, 256),             # terrain from a function
               lambda x, y: 160 + 40 * math.sin(x / 95.0), tex=(4, 2))
 m.shape((0, 0, 128), 16, [8, 8, 0, 0])                   # one cube, top corners in eighths
+lv = lm.levels_from(height, (0, 0, 96), (64, 64), step=8) # terrain by levels, no steps:
+lm.limit_slopes(lv)                                      # neighbours one level apart at most
+m.level_terrain((0, 0, 96), lv, step=8, tex=(4, 2))
 m.optimize()                                             # merge identical cubes
 
 m.add_entity("playerstart", (96, 512, 128), [270])
@@ -54,6 +57,11 @@ What to know:
   smaller, at the price of many more cubes. A ramp is exact when it crosses
   each layer at a cube's edge: the one above rises 16 units every 32, so
   with cubes of 16 it does.
+* **Terrain by levels** has no steps: `level_terrain` takes whole heights
+  in levels of `step` units, and with touching corners at most one level
+  apart (`limit_slopes` makes them so, lowering peaks) every slope stays
+  within one layer of cubes, as in Populous. A level of 8 on cubes of 16
+  gives slopes of up to 27 degrees; a level of 16, 45 degrees.
 * **Deformed cubes** (slopes and corners, from here or from the editor) are
   kept, but an edit can't cut through one; `MapError` says which and where.
 * **After geometry edits** the saved map leaves out merged faces and the
@@ -76,7 +84,8 @@ Examples:
 * `examples/village_tower.py` edits an existing map: a tower and an apple
   next to where the player starts in the village.
 * `examples/hills.py` makes rolling hills with a lake from a height
-  function.
+  function; `examples/levels.py` makes the same hills by levels, without
+  steps.
 
 `test_lamiaemap.py` checks that every map in `games/` (or the ones given)
 comes back byte for byte, and tries the edits.

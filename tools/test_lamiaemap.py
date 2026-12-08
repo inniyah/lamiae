@@ -93,6 +93,32 @@ def slopes():
     return "slopes: ok"
 
 
+def levels():
+    lv = [[0, 0, 0], [0, 1, 3], [0, 0, 0]]
+    try:
+        lm.Map.new(1024).level_terrain((0, 0, 64), lv)
+        raise AssertionError("a jump of two levels should be refused")
+    except lm.MapError:
+        pass
+    lm.limit_slopes(lv)
+    assert lv == [[0, 0, 0], [0, 1, 1], [0, 0, 0]], lv
+
+    m = lm.Map.new(1024)
+    # a mound: level 1 around, level 2 in the middle, on cubes of 16 and levels of 8
+    lv = [[1, 1, 1], [1, 2, 1], [1, 1, 1]]
+    m.level_terrain((0, 0, 64), lv, step=8, size=16, tex=3)
+    c = m.cube_at(1, 1, 65)[4]
+    # corners (0,0)=1 (1,0)=1 (0,1)=1 (1,1)=2 levels of 8: 4, 4, 4, 8 eighths
+    assert c.is_deformed and c.edges[8:] == bytes([0x40, 0x40, 0x40, 0x80]), c.edges
+    assert m.cube_at(1, 1, 90)[4].is_empty
+    try:
+        m.level_terrain((0, 0, 64), lv, step=6, size=16)
+        raise AssertionError("a step that is not eighths of the cube should be refused")
+    except lm.MapError:
+        pass
+    return "levels: ok"
+
+
 def main(paths):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if not paths:
@@ -106,6 +132,7 @@ def main(paths):
             print("BAD %s: %s" % (p, e))
     print(edits())
     print(slopes())
+    print(levels())
     return 1 if failed else 0
 
 
