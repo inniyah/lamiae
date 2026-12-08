@@ -793,6 +793,59 @@ class Map:
         self.entities.append(e)
         return e
 
+    def house(self, lo, size, height=40, wall=3, floor=6, roof=1, base=4,
+              door="-y", windows=True, thickness=8, overhang=8, light=True):
+        """A house of cubes: lo is the (x, y, z) corner of its floor, size its
+        (width along x, depth along y). Walls height units high and thickness
+        thick, with a door in the wall facing door ("-x", "+x", "-y", "+y"),
+        a window in each other wall, a gable roof of 45 degrees along the
+        longer side, a stone base under the floor and a light inside. Slots
+        as in fill(). Everything should be on a grid of 8, and the shorter
+        side a multiple of 16: the roof's slopes are only exact then. On a TerrainMesh, flatten the ground a little
+        below z (2 units) so that it doesn't show through the floor."""
+        x0, y0, z = (int(v) for v in lo)
+        w, d = (int(v) for v in size)
+        x1, y1, top, t, o = x0 + w, y0 + d, z + int(height), int(thickness), int(overhang)
+        if any(v % 8 for v in (x0, y0, z, w, d, height, thickness, overhang)):
+            raise MapError("a house goes on a grid of 8")
+        if min(w, d) % 16:
+            raise MapError("the shorter side of a house is a multiple of 16, for its ridge to be on the grid")
+        if min(w, d) < 2 * t + 16 or height < 24 + o:
+            raise MapError("the house is too small for its walls, door and roof")
+        self.fill((x0, y0, z - 32), (x1, y1, z), tex=(base, floor))
+        self.fill((x0, y0, z), (x1, y1, top), tex=wall)
+        self.carve((x0 + t, y0 + t, z), (x1 - t, y1 - t, top))
+        sides = {"-x": (0, x0, x0 + t), "+x": (0, x1 - t, x1), "-y": (1, y0, y0 + t), "+y": (1, y1 - t, y1)}
+        if door not in sides:
+            raise MapError("door faces -x, +x, -y or +y")
+        for name, (axis, a, b) in sides.items():
+            if name == door:
+                width, z0, z1 = 16, z, z + 24
+            elif windows:
+                width, z0, z1 = 16, z + 8, z + 24
+            else:
+                continue
+            mid = ((y0 + y1) if axis == 0 else (x0 + x1)) // 2
+            mid -= mid % 8
+            if axis == 0:
+                self.carve((a, mid - width // 2, z0), (b, mid + width // 2, z1))
+            else:
+                self.carve((mid - width // 2, a, z0), (mid + width // 2, b, z1))
+        # the roof: two slopes meeting at the ridge, overhanging the walls
+        if w >= d:
+            half = d // 2
+            ridge = y0 + half
+            self.ramp((x0 - o, y0 - o, top - o), (x1 + o, ridge, top + half), "+y", tex=(wall, roof), size=8)
+            self.ramp((x0 - o, ridge, top - o), (x1 + o, y1 + o, top + half), "-y", tex=(wall, roof), size=8)
+        else:
+            half = w // 2
+            ridge = x0 + half
+            self.ramp((x0 - o, y0 - o, top - o), (ridge, y1 + o, top + half), "+x", tex=(wall, roof), size=8)
+            self.ramp((ridge, y0 - o, top - o), (x1 + o, y1 + o, top + half), "-x", tex=(wall, roof), size=8)
+        if light:
+            self.add_entity("light", ((x0 + x1) / 2.0, (y0 + y1) / 2.0, top - o - 4),
+                            [max(w, d), 255, 210, 160])
+
     def add_models(self, models, first=0, z=0):
         """Place map models: models is a list of (name, x, y), as returned
         by TerrainMesh.write(), and the model of each is number first + its
@@ -825,6 +878,10 @@ class TerrainMesh:
     pixels per tile. Textures are paths under media/, as in a map's
     -art.cfg; a material may also have a normal map and some shine.
 
+    flatten() levels places to build on, and path() marks paths that a
+    material can follow (near_path() in its test); route() finds a way for
+    one around water or steep ground.
+
     Unlike cubes, the mesh is not part of the map's geometry: the editor can't
     reshape it and texture blending of the editor doesn't apply. It costs a
     little more to draw than cubes (a few tenths of a millisecond a frame,
@@ -835,7 +892,9 @@ class TerrainMesh:
 
     def __init__(self, height, area=(0, 0, 1024, 1024), tile=256, grid=8, texscale=64.0,
                  blend=12.0, weights=64):
-        self.height = height
+        self.base = height
+        self.pads = []
+        self.paths = []
         self.area = tuple(int(v) for v in area)
         self.tile = int(tile)
         self.grid = int(grid)
@@ -855,6 +914,102 @@ class TerrainMesh:
             raise MapError("a terrain mesh blends %d materials at most" % self.MAXMATERIALS)
         self.materials.append((texture, when, normalmap, spec))
         return self
+
+    def flatten(self, lo, hi, z, margin=24):
+        """Make the ground flat at height z over the rectangle from lo (x, y)
+        to hi, going back to the height function over margin units around
+        it: a place to build on."""
+        self.pads.append((float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1]), float(z), float(margin)))
+        return self
+
+    def path(self, points, width=12):
+        """A path through the given (x, y) points, width units wide, for
+        materials to follow with near_path()."""
+        self.paths.append(([(float(x), float(y)) for x, y in points], float(width)))
+        return self
+
+    def route(self, start, end, avoid=None, step=16, climb=4.0):
+        """Points for path() from start to end (x, y) over the ground, on a
+        grid of step units: going around where avoid(x, y, z) is true (water,
+        say) and preferring gentle slopes (each unit climbed or descended
+        costs as much as climb units walked). None if there is no way."""
+        import heapq
+        x0, y0, x1, y1 = self.area
+        cols, rows = (x1 - x0) // step + 1, (y1 - y0) // step + 1
+
+        def node(p):
+            return (min(cols - 1, max(0, int(round((p[0] - x0) / float(step))))),
+                    min(rows - 1, max(0, int(round((p[1] - y0) / float(step))))))
+
+        zs = {}
+
+        def z(c, r):
+            if (c, r) not in zs:
+                zs[(c, r)] = self.height(x0 + c * step, y0 + r * step)
+            return zs[(c, r)]
+
+        a, b = node(start), node(end)
+        best, came, todo = {a: 0.0}, {}, [(0.0, a)]
+        while todo:
+            cost, n = heapq.heappop(todo)
+            if n == b:
+                break
+            if cost > best[n]:
+                continue
+            c, r = n
+            for dc in (-1, 0, 1):
+                for dr in (-1, 0, 1):
+                    m = (c + dc, r + dr)
+                    if m == n or not (0 <= m[0] < cols and 0 <= m[1] < rows):
+                        continue
+                    mz = z(*m)
+                    if avoid and m != b and avoid(x0 + m[0] * step, y0 + m[1] * step, mz):
+                        continue
+                    new = cost + step * math.hypot(dc, dr) + climb * abs(mz - z(c, r))
+                    if new < best.get(m, float("inf")):
+                        best[m], came[m] = new, n
+                        heapq.heappush(todo, (new, m))
+        if b not in best:
+            return None
+        cells = [b]
+        while cells[-1] != a:
+            cells.append(came[cells[-1]])
+        pts = [(x0 + c * step, y0 + r * step) for c, r in reversed(cells)]
+        pts = [tuple(start)] + pts[1:-1] + [tuple(end)]
+        for _ in range(2):  # round the corners of the grid
+            out = [pts[0]]
+            for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+                out += [(0.75 * ax + 0.25 * bx, 0.75 * ay + 0.25 * by),
+                        (0.25 * ax + 0.75 * bx, 0.25 * ay + 0.75 * by)]
+            pts = out[:1] + out[2:-1] + [pts[-1]] if len(out) > 3 else pts
+        return pts
+
+    def height(self, x, y):
+        """The ground's height, flattened where asked."""
+        z = self.base(x, y)
+        for x0, y0, x1, y1, pz, margin in self.pads:
+            d = math.hypot(max(x0 - x, 0.0, x - x1), max(y0 - y, 0.0, y - y1))
+            if d < margin:
+                t = d / margin if margin > 0 else 1.0
+                t = t * t * (3 - 2 * t)
+                z = pz + (z - pz) * t
+        return z
+
+    def on_flat(self, x, y, extra=0):
+        """Whether (x, y) is on a flattened place, or within extra units of one."""
+        return any(x0 - extra <= x <= x1 + extra and y0 - extra <= y <= y1 + extra
+                   for x0, y0, x1, y1, _, _ in self.pads)
+
+    def near_path(self, x, y, extra=0):
+        """Whether (x, y) is on a path, or within extra units of one."""
+        for points, width in self.paths:
+            for (ax, ay), (bx, by) in zip(points, points[1:]):
+                dx, dy = bx - ax, by - ay
+                l2 = dx * dx + dy * dy
+                t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / l2)) if l2 else 0.0
+                if math.hypot(x - ax - t * dx, y - ay - t * dy) <= width / 2.0 + extra:
+                    return True
+        return False
 
     def normal(self, x, y, e=1.0):
         dx = (self.height(x + e, y) - self.height(x - e, y)) / (2 * e)

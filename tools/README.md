@@ -109,6 +109,27 @@ objlayermap <mesh> <weights.png> <su> <sv> <ou> <ov>        // weights at texcoo
 
 If one layer has a normal map, all need one.
 
+**Building on it.** Cubes and the mesh live together: the engine draws
+both and the player collides with both, so a hill may run through a wall.
+To put a house of cubes on the hills, flatten the ground under it a little
+below its floor (so the grass doesn't show through), then build:
+
+```python
+t.flatten((384, 256), (480, 320), 174, margin=32)       # flat at 174, back to the hills over 32
+way = t.route((512, 512), (432, 336), avoid=lambda x, y, z: z < 148)  # around the water
+t.path(way, width=14)
+t.material("textures/blindabuser/ba_dirtstones.png",     # before the others: paths and yards
+           lambda x, y, z, slope: t.near_path(x, y) or t.on_flat(x, y))
+...
+m.house((400, 264, 176), (64, 48), wall=3, floor=6, roof=7, base=4, door="+y")
+```
+
+`house` makes walls with a door and windows, a 45 degree roof along the
+longer side, a stone base and a light inside, all of cubes the editor can
+change afterwards. It needs a grid of 8 and a shorter side that is a
+multiple of 16. `t.height(x, y)` gives the ground with its flattening, for
+placing things on it.
+
 **Seeing changes at once.** In the engine, `/mapwatch 1` reloads the current
 map whenever its file changes, keeping where you stand and look (and edit
 mode); `/reloadmap` does it once. Run your script, look at the result,
@@ -124,6 +145,9 @@ Examples:
   function; `examples/levels.py` makes the same hills by levels, without
   steps; `examples/hills_mesh.py` makes them as a smooth mesh (see below),
   with grass on the flat, rock on the slopes and sand by the water.
+* `examples/village_hills.py` puts six houses on those hills, on
+  flattened ground, with dirt paths from the start that go around the
+  lakes. Try it with `/profile_chase`.
 * `bench_terrain.sh` builds the three and prints the frame rate of each at
   the same spot.
 

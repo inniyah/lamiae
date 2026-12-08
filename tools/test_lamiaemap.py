@@ -176,6 +176,42 @@ def mesh():
     return "mesh: ok"
 
 
+def village():
+    t = lm.TerrainMesh(lambda x, y: 100 + x / 4.0, area=(0, 0, 256, 256), tile=128)
+    t.flatten((64, 64), (128, 128), 120, margin=16)
+    assert t.height(96, 96) == 120 and t.height(64, 128) == 120
+    assert t.height(200, 96) == 150 and abs(t.height(152, 96) - 138) < 1e-9  # beyond the margin
+    assert t.on_flat(100, 100) and not t.on_flat(140, 100) and t.on_flat(140, 100, extra=16)
+    # around a wall: avoid x in 96..160 unless y > 200
+    way = t.route((32, 32), (224, 32), avoid=lambda x, y, z: 96 <= x <= 160 and y <= 200)
+    assert way[0] == (32, 32) and way[-1] == (224, 32)
+    assert max(y for _, y in way) > 200, way
+    t.path(way, width=10)
+    assert t.near_path(32, 34) and not t.near_path(128, 32)
+    assert t.route((32, 32), (224, 32), avoid=lambda x, y, z: 96 <= x <= 160) is None
+
+    m = lm.Map.new(1024)
+    m.house((64, 64, 128), (64, 48), wall=3, floor=6, roof=7, base=4, door="-y")
+    assert m.cube_at(66, 80, 140)[4].tex[0] == 3                     # a wall
+    assert m.cube_at(90, 90, 140)[4].is_empty                        # inside
+    assert m.cube_at(96, 66, 130)[4].is_empty                        # the door, mid -y wall
+    assert m.cube_at(66, 66, 156)[4].tex[0] == 3                     # above the door: wall
+    assert not m.cube_at(70, 66, 130)[4].is_empty                    # beside it
+    assert m.cube_at(96, 110, 140)[4].is_empty                       # window in +y wall
+    assert m.cube_at(90, 90, 124)[4].tex[5] == 6                     # floor
+    assert m.cube_at(96, 86, 190)[4].tex[5] == 7                     # roof near the ridge
+    assert m.cube_at(96, 88, 200)[4].is_empty                        # above the ridge
+    assert len(m.entities_of("light")) == 1
+    for bad in [dict(lo=(60, 64, 128), size=(64, 48)), dict(lo=(64, 64, 128), size=(56, 40)),
+                dict(lo=(64, 64, 128), size=(64, 48), door="up")]:
+        try:
+            m.house(**bad)
+            raise AssertionError("should be refused: %r" % bad)
+        except lm.MapError:
+            pass
+    return "village: ok"
+
+
 def main(paths):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if not paths:
@@ -191,6 +227,7 @@ def main(paths):
     print(slopes())
     print(levels())
     print(mesh())
+    print(village())
     return 1 if failed else 0
 
 
