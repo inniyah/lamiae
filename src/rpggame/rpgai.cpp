@@ -83,10 +83,54 @@ namespace ai
 		}
 	};
 
+	// goes round a list of places, waiting a while at each, for ever
 	struct patrol : directive
 	{
-		patrol(int p) : directive(p) {}
+		vector<vec> points;
+		vector<float> radii; // how near counts as there
+		int wait, current, arrived;
+
+		patrol() : directive(0), wait(0), current(0), arrived(-1) {}
+		patrol(const vector<vec> &p, const vector<float> &r, int w, int pr) : directive(pr), points(p), radii(r), wait(max(0, w)), current(0), arrived(-1) {}
 		~patrol() {}
+
+		int type() const { return D_PATROL; }
+		bool update(rpgchar *d)
+		{
+			if(!points.inrange(current)) return false;
+			const vec &p = points[current], feet = d->feetpos();
+			if(arrived < 0)
+			{
+				// close enough on the ground, and not on another floor
+				if(vec2(p).dist(vec2(feet)) <= radii[current] && fabs(p.z - feet.z) <= 24) arrived = lastmillis;
+				else
+				{
+					if(!(d->aiflags & AI_MOVE))
+					{
+						d->aiflags |= AI_MOVE;
+						d->dest = p;
+					}
+					return true;
+				}
+			}
+			if(lastmillis - arrived >= wait)
+			{
+				current = (current + 1) % points.length();
+				arrived = -1;
+			}
+			return true;
+		}
+		bool match(directive *action)
+		{
+			if(action->type() != D_PATROL) return false;
+			patrol *o = (patrol *) action;
+			if(o->points.length() != points.length()) return false;
+			loopv(points) if(points[i].dist(o->points[i]) > 1) return false;
+			// the same round: keep going where we were, with the new priority and wait
+			priority = o->priority;
+			wait = o->wait;
+			return true;
+		}
 	};
 
 	struct attack : directive
@@ -401,6 +445,63 @@ namespace ai
 		action = move(l->o, *p);
 		if(isduplicate(ent->getchar(entidx), &action)) return;
 		if(DEBUG_AI) DEBUGF("adding move directive to entity %p; location %i priority %i", ent->getchar(entidx), *loc, *p);
+		ent->getchar(entidx)->directives.add(new move(action));
+	)
+
+	// r_action_patrol ent "tags" wait priority: go round the location entities
+	// with these tags, waiting wait milliseconds at each, anywhere within
+	// their radius (their second attribute, 8 at least); tag 0 is where the
+	// character is now
+	ICOMMAND(r_action_patrol, "ssii", (const char *entref, const char *tags, int *wait, int *p),
+		getreference(entref, ent, ent->getchar(entidx), , r_action_patrol)
+		rpgchar *d = ent->getchar(entidx);
+
+		vector<char *> list;
+		explodelist(tags, list);
+		vector<vec> points;
+		vector<float> radii;
+		loopv(list)
+		{
+			int tag = parseint(list[i]);
+			if(!tag) { points.add(d->feetpos()); radii.add(8); continue; }
+			extentity *l = NULL;
+			loopvj(entities::ents) if(entities::ents[j]->type == LOCATION && entities::ents[j]->attr[0] == tag)
+			{
+				l = entities::ents[j];
+				break;
+			}
+			if(l) { points.add(l->o); radii.add(max(8, int(l->attr[1]))); }
+			else ERRORF("r_action_patrol; location entity with tag %i does not exist", tag);
+		}
+		list.deletearrays();
+		if(!points.length()) return;
+
+		patrol action(points, radii, *wait, *p);
+		if(isduplicate(d, &action)) return;
+		if(DEBUG_AI) DEBUGF("adding patrol directive to entity %p; %i places, wait %i, priority %i", d, points.length(), *wait, *p);
+		d->directives.add(new patrol(action));
+	)
+
+	// r_location_near ent: the tag of the location entity closest to it, 0 if none
+	ICOMMAND(r_location_near, "s", (const char *entref),
+		getreference(entref, ent, ent->getent(entidx), intret(0), r_location_near)
+		vec o = ent->getent(entidx)->feetpos();
+		int tag = 0;
+		float best = 1e16f;
+		loopv(entities::ents) if(entities::ents[i]->type == LOCATION)
+		{
+			float dist = entities::ents[i]->o.dist(o);
+			if(dist < best) { best = dist; tag = entities::ents[i]->attr[0]; }
+		}
+		intret(tag);
+	)
+
+	// r_action_goto ent x y z priority: walk to a point, without a location entity
+	ICOMMAND(r_action_goto, "sfffi", (const char *entref, float *x, float *y, float *z, int *p),
+		getreference(entref, ent, ent->getchar(entidx), , r_action_goto)
+		vec pos(*x, *y, *z);
+		move action(pos, *p);
+		if(isduplicate(ent->getchar(entidx), &action)) return;
 		ent->getchar(entidx)->directives.add(new move(action));
 	)
 

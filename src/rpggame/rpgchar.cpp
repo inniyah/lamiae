@@ -359,12 +359,13 @@ void rpgchar::doai(equipment *eleft, equipment *eright, equipment *quiver)
 
 	if(aiflags & AI_MOVE)
 	{
-		int end = ai::closestwaypoint(dest) - ai::waypoints.getbuf();
-		if(!route.length() || route[0] != end)
+		waypoint *endwp = ai::closestwaypoint(dest), *startwp = endwp ? ai::closestwaypoint(feetpos()) : NULL;
+		int end = endwp ? int(endwp - ai::waypoints.getbuf()) : -1;
+		if(end < 0) route.setsize(0);
+		else if(!route.length() || route[0] != end)
 		{
 			route.setsize(0);
-			int start = ai::closestwaypoint(feetpos()) - ai::waypoints.getbuf();
-			ai::findroute(start, end, route);
+			ai::findroute(int(startwp - ai::waypoints.getbuf()), end, route);
 		}
 
 		if(route.length())
@@ -390,9 +391,17 @@ void rpgchar::doai(equipment *eleft, equipment *eright, equipment *quiver)
 	}
 	else
 	{
-		if(route.length() > 1)
+		// look along the route, or at the destination when there is no route
+		// (no waypoints, none to get there, or the last stretch after them)
+		vec ahead;
+		bool looking = false;
+		if(route.length() > 1) { ahead = ai::waypoints[route[route.length() - 2]].o; looking = true; }
+		else if(aiflags & AI_MOVE && !route.length() && vec2(dest).dist(vec2(feetpos())) > 4) { ahead = dest; looking = true; }
+		if(looking)
 		{
-			vec dir = vec(ai::waypoints[route[route.length() - 2]].o).sub(feetpos());
+			vec dir = vec(ahead).sub(feetpos());
+			dir.z = 0;
+			if(dir.iszero()) dir = vec(yaw * RAD, 0);
 			dir.mul(curtime / 200.f / dir.magnitude());
 			dir.add(vec(yaw * RAD, pitch * RAD).mul(1 - (curtime / 200.0f)));
 			//some basic interpolation
@@ -439,9 +448,9 @@ void rpgchar::doai(equipment *eleft, equipment *eright, equipment *quiver)
 		attack = NULL;
 	}
 
-	if(aiflags & AI_MOVE && route.length())
+	if(aiflags & AI_MOVE && (route.length() || vec2(dest).dist(vec2(feetpos())) > 4))
 	{
-		vec dir = vec(ai::waypoints[route.last()].o).sub(feetpos());
+		vec dir = vec(route.length() ? ai::waypoints[route.last()].o : dest).sub(feetpos());
 		dir.z = 0; dir.normalize();
 		dir.rotate_around_z(-yaw * RAD);
 
@@ -449,7 +458,16 @@ void rpgchar::doai(equipment *eleft, equipment *eright, equipment *quiver)
 			move = dir.y < 0 ? -1 : 1;
 		if(fabs(dir.x) >= .7f)
 			strafe = dir.x < 0 ? -1 : 1;
+
+		// no headway for a while: jump, over a step, out of a dip, off a wall
+		if(stuckpos.dist(o) > 4) { stuckpos = o; stuckmillis = lastmillis; }
+		else if(lastmillis - stuckmillis > 1000)
+		{
+			jumping = true;
+			stuckmillis = lastmillis;
+		}
 	}
+	else stuckmillis = lastmillis;
 }
 
 VARP(r_aiperiod, 0, 500, 1000);

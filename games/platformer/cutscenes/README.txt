@@ -61,3 +61,12 @@ r_action_clear		ent[r]
 r_action_attack		ent[r] victim[r] priority[i]
 r_action_move		ent[r] location[i] priority[i]
 r_action_wander		ent[s] location[i] radius]i] priority[i]
+r_action_patrol		ent[r] tags[s] wait[i] priority[i]
+			go round the locations with these tags (a list; 0 is where ent
+			is now), waiting wait ms within each one's radius
+r_action_goto		ent[r] x[f] y[f] z[f] priority[i]
+r_location_near		ent[r]	the tag of the location entity nearest to ent
+
+Characters walk along the map's waypoints (<map>.wpt, made by walking with
+/dropwaypoints 1, or by tools/lamiaemap.py); with none on the way they walk
+straight to where they are going, and jump when they make no headway.
