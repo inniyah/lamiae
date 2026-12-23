@@ -51,7 +51,7 @@ import struct
 import zlib
 
 __all__ = [
-    "Map", "HeightGrid", "Cube", "Entity", "MapError", "TerrainMesh", "levels_from", "limit_slopes",
+    "Map", "HeightGrid", "Waypoints", "Cube", "Entity", "MapError", "TerrainMesh", "levels_from", "limit_slopes",
     "mapmodel_cfg",
     "MAT_AIR", "MAT_WATER", "MAT_LAVA", "MAT_GLASS", "MAT_NOCLIP", "MAT_CLIP",
     "MAT_GAMECLIP", "MAT_DEATH", "MAT_NOGI", "MAT_ALPHA",
@@ -934,6 +934,8 @@ class TerrainMesh:
         self.base = height
         self.pads = []
         self.paths = []
+        self.grades = []
+        self._gradecells = None
         self.area = tuple(int(v) for v in area)
         self.tile = int(tile)
         self.grid = int(grid)
@@ -961,17 +963,59 @@ class TerrainMesh:
         self.pads.append((float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1]), float(z), float(margin)))
         return self
 
-    def path(self, points, width=12):
+    def path(self, points, width=12, grade=16):
         """A path through the given (x, y) points, width units wide, for
-        materials to follow with near_path()."""
+        materials to follow with near_path(). With grade, the ground across
+        it is level, at the height of its middle, going back to the slope
+        over grade units on each side: a way cut into a hillside, which
+        characters can walk along without sliding off. grade=0 leaves the
+        ground as it is."""
         self.paths.append(([(float(x), float(y)) for x, y in points], float(width)))
+        if grade:
+            self.grades.append(([(float(x), float(y)) for x, y in points], float(width), float(grade)))
+            self._gradecells = None
         return self
 
-    def route(self, start, end, avoid=None, step=16, climb=4.0):
+    def _graded(self, x, y, z):
+        if self._gradecells is None:
+            # segments by cells of 64 units, so a point only looks at those near it
+            self._gradecells = {}
+            for gi, (points, width, grade) in enumerate(self.grades):
+                reach = width / 2.0 + grade
+                for si, ((ax, ay), (bx, by)) in enumerate(zip(points, points[1:])):
+                    for cx in range(int((min(ax, bx) - reach) // 64), int((max(ax, bx) + reach) // 64) + 1):
+                        for cy in range(int((min(ay, by) - reach) // 64), int((max(ay, by) + reach) // 64) + 1):
+                            self._gradecells.setdefault((cx, cy), []).append((gi, si))
+        # only the nearest path counts: where paths meet or pass close by,
+        # one levelling the ground of another would leave steps between them
+        best = None
+        for gi, si in self._gradecells.get((int(x // 64), int(y // 64)), ()):
+            points, width, grade = self.grades[gi]
+            (ax, ay), (bx, by) = points[si], points[si + 1]
+            dx, dy = bx - ax, by - ay
+            l2 = dx * dx + dy * dy
+            t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / l2)) if l2 else 0.0
+            px, py = ax + t * dx, ay + t * dy
+            d = math.hypot(x - px, y - py) - width / 2.0 - 2
+            if d < grade and (best is None or d < best[0]):
+                best = (d, px, py, grade)
+        if best:
+            d, px, py, grade = best
+            mid = self._unpathed(px, py)
+            k = 0.0 if d <= 0 else d / grade
+            k = k * k * (3 - 2 * k)
+            z = mid + (z - mid) * k
+        return z
+
+    def route(self, start, end, avoid=None, step=16, climb=4.0, maxslope=26):
         """Points for path() from start to end (x, y) over the ground, on a
         grid of step units: going around where avoid(x, y, z) is true (water,
-        say) and preferring gentle slopes (each unit climbed or descended
-        costs as much as climb units walked). None if there is no way."""
+        say), never climbing more steeply than maxslope degrees (the engine's
+        characters slide down slopes over 30; path() with grade levels the
+        ground across the way, for a path along a hillside) and preferring gentle slopes (each unit
+        climbed or descended costs as much as climb units walked). None if
+        there is no way."""
+        maxrise = math.tan(math.radians(maxslope)) if maxslope is not None else None
         import heapq
         x0, y0, x1, y1 = self.area
         cols, rows = (x1 - x0) // step + 1, (y1 - y0) // step + 1
@@ -983,8 +1027,8 @@ class TerrainMesh:
         zs = {}
 
         def z(c, r):
-            if (c, r) not in zs:
-                zs[(c, r)] = self.height(x0 + c * step, y0 + r * step)
+            if (c, r) not in zs:  # the ground a path's middle follows: flattened, not cut by other paths
+                zs[(c, r)] = self._unpathed(x0 + c * step, y0 + r * step)
             return zs[(c, r)]
 
         a, b = node(start), node(end)
@@ -1004,7 +1048,10 @@ class TerrainMesh:
                     mz = z(*m)
                     if avoid and m != b and avoid(x0 + m[0] * step, y0 + m[1] * step, mz):
                         continue
-                    new = cost + step * math.hypot(dc, dr) + climb * abs(mz - z(c, r))
+                    run = step * math.hypot(dc, dr)
+                    if maxrise is not None and abs(mz - z(c, r)) > maxrise * run:
+                        continue
+                    new = cost + run + climb * abs(mz - z(c, r))
                     if new < best.get(m, float("inf")):
                         best[m], came[m] = new, n
                         heapq.heappush(todo, (new, m))
@@ -1024,7 +1071,11 @@ class TerrainMesh:
         return pts
 
     def height(self, x, y):
-        """The ground's height, flattened where asked."""
+        """The ground's height, flattened and graded where asked."""
+        z = self._unpathed(x, y)
+        return self._graded(x, y, z) if self.grades else z
+
+    def _unpathed(self, x, y):
         z = self.base(x, y)
         for x0, y0, x1, y1, pz, margin in self.pads:
             d = math.hypot(max(x0 - x, 0.0, x - x1), max(y0 - y, 0.0, y - y1))
@@ -1166,6 +1217,77 @@ class TerrainMesh:
             f.write("\n".join(lines) + "\n")
         with open(os.path.join(d, "obj.cfg"), "w") as f:
             f.write("\n".join(cfg) + "\n")
+
+
+class Waypoints:
+    """Where characters can walk, for the engine's route finding: the map's
+    waypoints file (<map>.wpt, next to the .ogz), which the engine otherwise
+    makes from where the player walks with /dropwaypoints 1.
+
+        wp = lm.Waypoints()
+        wp.add_path(points, terrain.height)       # (x, y) points, every 16 units
+        wp.save("games/platformer/maps/mymap.wpt")
+
+    Points closer than merge units are one, so paths that meet or cross join
+    there, and links go both ways.
+    """
+
+    def __init__(self, merge=8):
+        self.merge = float(merge)
+        self.points = []
+        self.links = []
+
+    def add(self, pos):
+        """The index of the point at pos (x, y, z), added unless one is near."""
+        for i, p in enumerate(self.points):
+            if math.dist(p, pos) <= self.merge:
+                return i
+        self.points.append(tuple(float(v) for v in pos))
+        self.links.append([])
+        return len(self.points) - 1
+
+    def link(self, a, b):
+        if a != b:
+            if b not in self.links[a]:
+                self.links[a].append(b)
+            if a not in self.links[b]:
+                self.links[b].append(a)
+
+    def add_path(self, points, height, spacing=16, lift=1):
+        """Points along a line through the given (x, y) points, every spacing
+        units, at height(x, y) + lift (on the ground: where the feet are),
+        each linked to the next. Returns their indices."""
+        out, carry = [], 0.0
+        pts = [(float(x), float(y)) for x, y in points]
+        def put(x, y):
+            i = self.add((x, y, height(x, y) + lift))
+            if out and out[-1] != i:
+                self.link(out[-1], i)
+            if not out or out[-1] != i:
+                out.append(i)
+        put(*pts[0])
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            length = math.hypot(bx - ax, by - ay)
+            t = spacing - carry
+            while t <= length:
+                put(ax + (bx - ax) * t / length, ay + (by - ay) * t / length)
+                t += spacing
+            carry = length - (t - spacing)
+        put(*pts[-1])
+        return out
+
+    def to_bytes(self):
+        if len(self.points) > 65535 or any(len(l) > 255 for l in self.links):
+            raise MapError("too many waypoints or links for the engine")
+        out = [b"OWPT", struct.pack("<H", len(self.points))]
+        for p, links in zip(self.points, self.links):
+            out.append(struct.pack("<fffB", p[0], p[1], p[2], len(links)))
+            out.append(struct.pack("<%dH" % len(links), *[l + 1 for l in links]))  # the file counts from 1
+        return gzip.compress(b"".join(out))
+
+    def save(self, path):
+        with open(path, "wb") as f:
+            f.write(self.to_bytes())
 
 
 def _mixed_materials(c):

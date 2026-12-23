@@ -236,6 +236,32 @@ def sculpt():
     return "sculpt: ok"
 
 
+def walking():
+    import gzip
+    import struct
+    # a path along a hillside: level across it, back to the slope beyond
+    t = lm.TerrainMesh(lambda x, y: y * 0.7, area=(0, 0, 256, 256))
+    t.path([(0, 128), (256, 128)], width=12, grade=16)
+    assert t.height(100, 122) == t.height(100, 134) == t.height(100, 128)
+    assert abs(t.height(100, 200) - 140) < 1e-9
+    # routes climb no more steeply than maxslope: up a 45 degree slope they zigzag or fail
+    steep = lm.TerrainMesh(lambda x, y: float(x), area=(0, 0, 256, 256))
+    assert steep.route((16, 128), (240, 128), maxslope=26) is None
+    assert steep.route((16, 128), (240, 128), maxslope=None) is not None
+    # waypoints: points shared where paths meet, links both ways, the engine's file
+    wp = lm.Waypoints()
+    a = wp.add_path([(0, 0), (64, 0)], lambda x, y: 10.0)
+    b = wp.add_path([(64, 0), (64, 48)], lambda x, y: 10.0)
+    assert len(a) == 5 and a[-1] == b[0] and len(wp.points) == 5 + 3
+    assert a[1] in wp.links[a[0]] and a[0] in wp.links[a[1]]
+    assert wp.points[a[2]] == (32.0, 0.0, 11.0)
+    data = gzip.decompress(wp.to_bytes())
+    assert data[:4] == b"OWPT" and struct.unpack_from("<H", data, 4)[0] == 8
+    x, y, z, n = struct.unpack_from("<fffB", data, 6)
+    assert (x, y, z, n) == (0.0, 0.0, 11.0, 1) and struct.unpack_from("<H", data, 19)[0] == 2  # counts from 1
+    return "walking: ok"
+
+
 def main(paths):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if not paths:
@@ -253,6 +279,7 @@ def main(paths):
     print(mesh())
     print(village())
     print(sculpt())
+    print(walking())
     return 1 if failed else 0
 
 

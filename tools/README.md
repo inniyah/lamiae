@@ -130,6 +130,25 @@ change afterwards. It needs a grid of 8 and a shorter side that is a
 multiple of 16. `t.height(x, y)` gives the ground with its flattening, for
 placing things on it.
 
+**People walking.** The engine's characters find their way along the map's
+waypoints, `<map>.wpt` next to the `.ogz`. `Waypoints` writes them from
+paths:
+
+```python
+way = t.route(square, door, avoid=water_or_houses)   # climbs 26 degrees at most
+t.path(way, width=14)                                # cut level into the hillside
+wp = lm.Waypoints()
+wp.add_path(way, t.height)                           # after every path is cut
+wp.save("games/platformer/maps/mymap.wpt")
+```
+
+`path()` levels the ground across a path (`grade`, 16 units to each side
+by default): the engine's characters slide down anything steeper than 30
+degrees, sideways too, so a path along a hillside needs it. Where paths
+meet, the nearest one decides. A character is sent round places with
+`r_action_patrol self "10 1" 4000 1` (location entities by tag, waiting
+4 s at each); see `games/platformer/scripts/villager.cfg`.
+
 **Shaping by hand, smooth in the end.** The editor's heightmap mode shapes
 ground of cubes by hand: E for edit mode, select an area, H, and the mouse
 wheel raises and lowers it (hold 9 and turn the wheel for another brush).
@@ -164,8 +183,9 @@ Examples:
   steps; `examples/hills_mesh.py` makes them as a smooth mesh (see below),
   with grass on the flat, rock on the slopes and sand by the water.
 * `examples/village_hills.py` puts six houses on those hills, on
-  flattened ground, with dirt paths from the start that go around the
-  lakes. Try it with `/profile_chase`.
+  flattened ground, with dirt paths from a square that go around the lakes
+  and the houses, and a villager for each house that walks to the square
+  and back. Try it with `/profile_chase`.
 * `examples/sculpt_to_mesh.py` turns ground shaped in the editor into a
   smooth mesh (see above).
 * `bench_terrain.sh` builds the three and prints the frame rate of each at
