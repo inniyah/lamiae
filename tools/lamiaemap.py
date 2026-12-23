@@ -51,7 +51,7 @@ import struct
 import zlib
 
 __all__ = [
-    "Map", "Cube", "Entity", "MapError", "TerrainMesh", "levels_from", "limit_slopes",
+    "Map", "HeightGrid", "Cube", "Entity", "MapError", "TerrainMesh", "levels_from", "limit_slopes",
     "mapmodel_cfg",
     "MAT_AIR", "MAT_WATER", "MAT_LAVA", "MAT_GLASS", "MAT_NOCLIP", "MAT_CLIP",
     "MAT_GAMECLIP", "MAT_DEATH", "MAT_NOGI", "MAT_ALPHA",
@@ -540,6 +540,44 @@ class Map:
                 return ox, oy, oz, size, c
             cubes, size = c.children, size >> 1
 
+    def ground(self, x, y, top=None):
+        """The height of the first surface met going down at (x, y) from top
+        (the top of the world by default): the top of a solid cube, or of a
+        deformed one between its corners, as the editor's heightmap mode
+        shapes them. 0 if there is nothing."""
+        z = float(self.worldsize if top is None else top) - 0.5
+        while z >= 0:
+            found = self.cube_at(x, y, z)
+            if found is None:
+                return 0.0
+            cx, cy, cz, size, c = found
+            if c.is_solid:
+                return float(cz + size)
+            if c.is_deformed:
+                # the z edges: corner (x, y) is edge 8 + y * 2 + x, top in the high nibble
+                tops = [(c.edges[8 + i] >> 4) * size / 8.0 for i in range(4)]
+                bottoms = [(c.edges[8 + i] & 15) * size / 8.0 for i in range(4)]
+                u, v = (x - cx) / float(size), (y - cy) / float(size)
+                t = (tops[0] * (1 - u) + tops[1] * u) * (1 - v) + (tops[2] * (1 - u) + tops[3] * u) * v
+                b = (bottoms[0] * (1 - u) + bottoms[1] * u) * (1 - v) + (bottoms[2] * (1 - u) + bottoms[3] * u) * v
+                if t > b:
+                    return cz + t
+            z = cz - 0.5
+        return 0.0
+
+    def water_level(self, lo=None, hi=None):
+        """The top of the highest water in the box (the whole world by
+        default), or None if there is none."""
+        lo = lo or (0, 0, 0)
+        hi = hi or (self.worldsize,) * 3
+        best = None
+        for x, y, z, size, c in self.leaves():
+            if (c.material & 0x1C) == MAT_WATER \
+                    and x < hi[0] and x + size > lo[0] and y < hi[1] and y + size > lo[1] \
+                    and z < hi[2] and z + size > lo[2]:
+                best = max(best or 0, z + size)
+        return best
+
     # ---------------------------------------------------------- editing the world
 
     def fill(self, lo, hi, tex=DEFAULT_GEOM, material=None):
@@ -551,15 +589,16 @@ class Map:
             c.kind, c.edges, c.tex = _SOLID, None, list(texs)
             if material is not None:
                 c.material = material
-        self._edit(lo, hi, apply)
+        self._edit(lo, hi, apply, sets_material=material is not None)
 
     def carve(self, lo, hi, material=None):
-        """Make the box empty (air, unless a material is given)."""
+        """Make the box empty. Materials stay (water stays water, as when
+        deleting cubes in the editor) unless one is given: MAT_AIR clears them."""
         def apply(c):
             c.kind, c.edges = _EMPTY, None
             if material is not None:
                 c.material = material
-        self._edit(lo, hi, apply)
+        self._edit(lo, hi, apply, sets_material=material is not None)
 
     def set_material(self, lo, hi, material):
         """Set the material of the box (MAT_WATER, MAT_DEATH, MAT_CLIP...).
@@ -567,7 +606,7 @@ class Map:
         one material, and changing it doesn't change the shape."""
         def apply(c):
             c.material = material
-        self._edit(lo, hi, apply, partial=apply)
+        self._edit(lo, hi, apply, partial=apply, sets_material=True)
 
     def set_texture(self, lo, hi, tex, faces=None):
         """Change face textures in the box: faces is a list of face indices
@@ -737,7 +776,7 @@ class Map:
                         self.geometry_changed = True
         merge(self.root)
 
-    def _edit(self, lo, hi, apply, keep_shape=False, partial=None):
+    def _edit(self, lo, hi, apply, keep_shape=False, partial=None, sets_material=False):
         lo = [int(v) for v in lo]
         hi = [int(v) for v in hi]
         if any(h <= l for l, h in zip(lo, hi)):
@@ -753,7 +792,7 @@ class Map:
                     continue
                 inside = x >= lo[0] and y >= lo[1] and z >= lo[2] and \
                     x + size <= hi[0] and y + size <= hi[1] and z + size <= hi[2]
-                if inside and (c.children is None or not keep_shape):
+                if inside and (c.children is None or not (keep_shape or (not sets_material and _mixed_materials(c)))):
                     if c.children is not None:
                         # the whole node becomes one leaf, like its first leaf
                         first = c
@@ -1127,6 +1166,85 @@ class TerrainMesh:
             f.write("\n".join(lines) + "\n")
         with open(os.path.join(d, "obj.cfg"), "w") as f:
             f.write("\n".join(cfg) + "\n")
+
+
+def _mixed_materials(c):
+    """Whether the leaves under a node have different materials, which
+    making it one leaf would lose (water, say, spread over the whole node)."""
+    first, stack = None, [c]
+    while stack:
+        n = stack.pop()
+        if n.children is not None:
+            stack.extend(n.children)
+        elif first is None:
+            first = n.material
+        elif n.material != first:
+            return True
+    return False
+
+
+class HeightGrid:
+    """Heights sampled on a grid, read back smoothly between samples: a
+    height function for TerrainMesh from a map shaped by hand.
+
+        h = lm.HeightGrid.from_map(m, area=(0, 0, 1024, 1024), smooth=16)
+        t = lm.TerrainMesh(h, area=(0, 0, 1024, 1024))
+    """
+
+    def __init__(self, heights, origin=(0, 0), step=8):
+        self.rows = [list(map(float, r)) for r in heights]  # rows[j][i] at origin + (i, j) * step
+        self.origin = (float(origin[0]), float(origin[1]))
+        self.step = float(step)
+
+    @classmethod
+    def from_map(cls, m, area=None, step=8, smooth=16, top=None):
+        """The ground of the map (Map.ground) every step units over area,
+        smoothed over about smooth units to round off the cubes' facets."""
+        x0, y0, x1, y1 = area or (0, 0, m.worldsize, m.worldsize)
+        cols, rows = int((x1 - x0) // step) + 1, int((y1 - y0) // step) + 1
+        e = 1e-3  # sample just inside the cube whose corner this is
+        grid = [[m.ground(min(x0 + i * step + e, x1 - e), min(y0 + j * step + e, y1 - e), top)
+                 for i in range(cols)] for j in range(rows)]
+        g = cls(grid, (x0, y0), step)
+        return g.smoothed(smooth) if smooth else g
+
+    def smoothed(self, width):
+        """A copy blurred over about width units."""
+        radius = max(1, int(round(width / (4.0 * self.step)))) if width > 0 else 0
+        rows = [list(r) for r in self.rows]
+        if radius > 0:
+            for _ in range(2):
+                rows = [_boxblur(r, radius) for r in rows]
+                rows = [list(c) for c in zip(*[_boxblur(list(c), radius) for c in zip(*rows)])]
+        return HeightGrid(rows, self.origin, self.step)
+
+    def lowest(self):
+        return min(min(r) for r in self.rows)
+
+    def highest(self):
+        return max(max(r) for r in self.rows)
+
+    def __call__(self, x, y):
+        # Catmull-Rom between samples: smooth slopes, through the samples themselves
+        fx, fy = (x - self.origin[0]) / self.step, (y - self.origin[1]) / self.step
+        i, j = int(math.floor(fx)), int(math.floor(fy))
+        u, v = fx - i, fy - j
+        rows, ncols = self.rows, len(self.rows[0])
+        nrows = len(rows)
+
+        def w(t):
+            t2, t3 = t * t, t * t * t
+            return (-0.5 * t3 + t2 - 0.5 * t, 1.5 * t3 - 2.5 * t2 + 1, -1.5 * t3 + 2 * t2 + 0.5 * t, 0.5 * t3 - 0.5 * t2)
+
+        wu, wv = w(u), w(v)
+        z = 0.0
+        for b in range(4):
+            r = rows[min(max(j + b - 1, 0), nrows - 1)]
+            line = 0.0
+            for a in range(4):
+                line += wu[a] * r[min(max(i + a - 1, 0), ncols - 1)]
+            z += wv[b] * line
+        return z
 
 
 def _boxblur(vals, radius):

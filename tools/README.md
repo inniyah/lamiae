@@ -130,6 +130,24 @@ change afterwards. It needs a grid of 8 and a shorter side that is a
 multiple of 16. `t.height(x, y)` gives the ground with its flattening, for
 placing things on it.
 
+**Shaping by hand, smooth in the end.** The editor's heightmap mode shapes
+ground of cubes by hand: E for edit mode, select an area, H, and the mouse
+wheel raises and lowers it (hold 9 and turn the wheel for another brush).
+Its cubes have the same facets as `heightfield`, so turn the result into a
+mesh: save it (`/savemap sculpt`) and run
+
+```sh
+python3 tools/examples/sculpt_to_mesh.py games/platformer/maps/sculpt.ogz
+```
+
+which writes `sculptmesh` next to it: the same ground, rounded off and
+smooth, with grass, rock and sand, its water, entities and settings, and
+without the cubes of the ground. The shaped map stays as it was, to change
+and convert again. In your own scripts, `m.ground(x, y)` is the height of
+the surface at a point, `HeightGrid.from_map(m, smooth=16)` a height
+function for `TerrainMesh` from it, and `m.water_level()` the top of the
+water.
+
 **Seeing changes at once.** In the engine, `/mapwatch 1` reloads the current
 map whenever its file changes, keeping where you stand and look (and edit
 mode); `/reloadmap` does it once. Run your script, look at the result,
@@ -148,6 +166,8 @@ Examples:
 * `examples/village_hills.py` puts six houses on those hills, on
   flattened ground, with dirt paths from the start that go around the
   lakes. Try it with `/profile_chase`.
+* `examples/sculpt_to_mesh.py` turns ground shaped in the editor into a
+  smooth mesh (see above).
 * `bench_terrain.sh` builds the three and prints the frame rate of each at
   the same spot.
 

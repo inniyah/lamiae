@@ -51,6 +51,8 @@ def edits():
 
     before = sum(1 for _ in m.leaves())
     m.carve((0, 0, 0), (1024, 1024, 1024))
+    assert m.cube_at(350, 500, 100)[4].material == lm.MAT_WATER, "carving keeps the water"
+    m.carve((0, 0, 0), (1024, 1024, 1024), material=lm.MAT_AIR)
     m.optimize()
     assert sum(1 for _ in m.leaves()) == 8, "optimize should leave the 8 top cubes"
     assert before > 8
@@ -212,6 +214,28 @@ def village():
     return "village: ok"
 
 
+def sculpt():
+    m = lm.Map.new(1024)
+    m.fill((0, 0, 0), (1024, 1024, 64))
+    m.fill((0, 0, 64), (32, 32, 96))
+    m.shape((32, 0, 64), 16, [8, 0, 8, 0])            # a slope from 80 down to 64
+    m.set_material((64, 0, 64), (128, 64, 80), lm.MAT_WATER)
+    assert m.ground(10, 10) == 96 and m.ground(500, 500) == 64
+    assert abs(m.ground(40, 8) - 72) < 1e-9             # half way down the slope
+    m.fill((0, 0, 200), (32, 32, 208))                 # a floating platform
+    assert m.ground(10, 10) == 208 and m.ground(10, 10, top=150) == 96  # top: start below it
+    m.carve((0, 0, 200), (32, 32, 208))
+    assert m.water_level() == 80 and m.water_level((200, 200, 0), (300, 300, 1024)) is None
+    g = lm.HeightGrid([[0, 0, 0, 0], [0, 8, 8, 0], [0, 8, 8, 0], [0, 0, 0, 0]], (0, 0), 8)
+    assert g(8, 8) == 8 and g(0, 0) == 0                # through the samples
+    assert 0 < g(4, 4) < 8 and abs(g(12, 12) - g(12, 12.0)) < 1e-12
+    gm = lm.HeightGrid.from_map(m, area=(0, 0, 64, 64), step=8, smooth=0)
+    assert gm.rows[0][0] == 96 and gm.rows[0][7] == 64 and gm.highest() == 96
+    soft = lm.HeightGrid.from_map(m, area=(0, 0, 64, 64), smooth=16).rows[0]
+    assert soft[0] == 96 and soft[3] < 96 and soft[6] > 64, soft    # the edge rounded off
+    return "sculpt: ok"
+
+
 def main(paths):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if not paths:
@@ -228,6 +252,7 @@ def main(paths):
     print(levels())
     print(mesh())
     print(village())
+    print(sculpt())
     return 1 if failed else 0
 
 
