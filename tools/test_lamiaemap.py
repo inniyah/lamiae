@@ -10,6 +10,7 @@ world.
 
 import glob
 import gzip
+import math
 import os
 import sys
 
@@ -262,6 +263,30 @@ def walking():
     return "walking: ok"
 
 
+def props():
+    import itertools
+    flat = lambda x, y: 50.0
+    p = lm.Props(seed=3)
+    n = p.scatter(flat, ["tree"], spacing=32, area=(0, 0, 256, 256), room=40)
+    assert n == len(p.placed) > 0
+    for a, b in itertools.combinations(p.placed, 2):
+        assert math.hypot(a[1] - b[1], a[2] - b[2]) >= 40       # room kept
+    k = p.scatter(flat, ["grass", "tree"], spacing=8, area=(0, 0, 256, 256), room=4,
+                  where=lambda x, y, z, slope: x < 128)
+    assert p.models == ["tree", "grass"] and all(x < 128 for _, x, _, _, _, _ in p.placed[n:])
+    for g in p.placed[n:]:                                       # nothing on top of the trees
+        assert all(math.hypot(g[1] - t[1], g[2] - t[2]) >= 40 for t in p.placed[:n])
+    q = lm.Props(seed=3)
+    q.scatter(flat, ["tree"], spacing=32, area=(0, 0, 256, 256), room=40)
+    assert q.placed == p.placed[:n]                              # the same seed, the same places
+    assert all(z == 49.0 and 80 <= sc <= 120 for _, _, _, z, _, sc in p.placed)  # sunk 1
+    m = lm.Map.new(1024)
+    ents = m.add_props(p, first=5)
+    assert ents[0].attrs[0] == 5 and ents[-1].attrs[0] in (5, 6) and ents[0].attrs[4] == p.placed[0][5]
+    assert p.mapmodel_cfg(5) == 'mmodel "tree" // 5\nmmodel "grass" // 6\n'
+    return "props: ok"
+
+
 def main(paths):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if not paths:
@@ -280,6 +305,7 @@ def main(paths):
     print(village())
     print(sculpt())
     print(walking())
+    print(props())
     return 1 if failed else 0
 
 

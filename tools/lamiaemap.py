@@ -51,7 +51,7 @@ import struct
 import zlib
 
 __all__ = [
-    "Map", "HeightGrid", "Waypoints", "Cube", "Entity", "MapError", "TerrainMesh", "levels_from", "limit_slopes",
+    "Map", "HeightGrid", "Waypoints", "Props", "Cube", "Entity", "MapError", "TerrainMesh", "levels_from", "limit_slopes",
     "mapmodel_cfg",
     "MAT_AIR", "MAT_WATER", "MAT_LAVA", "MAT_GLASS", "MAT_NOCLIP", "MAT_CLIP",
     "MAT_GAMECLIP", "MAT_DEATH", "MAT_NOGI", "MAT_ALPHA",
@@ -892,9 +892,94 @@ class Map:
         return [self.add_entity("mapmodel", (x, y, z), [first + i, 0, 0, 0, 0])
                 for i, (name, x, y) in enumerate(models)]
 
+    def add_props(self, props, first=0):
+        """Place what a Props scattered: its models are numbers first and on
+        in the map's -art.cfg (props.mapmodel_cfg(first))."""
+        return [self.add_entity("mapmodel", (x, y, z), [first + k, yaw, 0, 0, scale])
+                for k, x, y, z, yaw, scale in props.placed]
+
     def entities_of(self, type):
         t = ENTITY_TYPES[type] if isinstance(type, str) else type
         return [e for e in self.entities if e.type == t]
+
+
+class Props:
+    """Map models dotted over the ground: trees, bushes, grass, stones.
+
+        props = lm.Props(seed=1)
+        props.scatter(terrain.height, ["vini/tree", "vini/pinetree"], spacing=40,
+                      where=lambda x, y, z, slope: slope < 25 and not terrain.near_path(x, y, 12),
+                      area=(0, 0, 1024, 1024), room=24)
+        props.scatter(terrain.height, ["wind/trees/grass1"], spacing=16, chance=0.3, ...)
+        m.add_props(props, first=len(other_models))
+        art += props.mapmodel_cfg(first=len(other_models))
+
+    scatter() tries a point in each spacing x spacing cell of the area, moved
+    at random within it, and keeps it if chance allows, where(x, y, z, slope)
+    is true and nothing placed before is within room of it (the larger room
+    of the two): trees first, then what goes between them. Each gets one of
+    the models, a random turn and a size from scale (percent). The same seed
+    places the same things.
+    """
+
+    def __init__(self, seed=0):
+        import random
+        self.random = random.Random(seed)
+        self.models = []   # names, in the order of their mmodel lines
+        self.placed = []   # (model index, x, y, z, yaw, scale percent)
+        self._rooms = {}   # cell of 32 -> [(x, y, room)]
+        self._maxroom = 0.0
+
+    def _model(self, name):
+        if name not in self.models:
+            self.models.append(name)
+        return self.models.index(name)
+
+    def _free(self, x, y, room):
+        cx, cy = int(x // 32), int(y // 32)
+        reach = int(max(room, self._maxroom) // 32) + 1
+        for dx in range(-reach, reach + 1):
+            for dy in range(-reach, reach + 1):
+                for px, py, pr in self._rooms.get((cx + dx, cy + dy), ()):
+                    if math.hypot(px - x, py - y) < max(room, pr):
+                        return False
+        return True
+
+    def scatter(self, height, models, spacing, where=None, area=(0, 0, 1024, 1024), chance=1.0,
+                room=None, scale=(80, 120), sink=1.0):
+        """Place things over the area; height(x, y) is the ground, as
+        TerrainMesh.height. sink puts them that far into the ground, so they
+        don't float where it slopes. Returns how many were placed."""
+        if not models:
+            raise MapError("scatter needs at least one model")
+        room = spacing * 0.5 if room is None else room
+        x0, y0, x1, y1 = area
+        count = 0
+        rnd = self.random
+        y = y0
+        while y < y1:
+            x = x0
+            while x < x1:
+                px, py = x + rnd.random() * spacing, y + rnd.random() * spacing
+                keep = rnd.random() < chance
+                pick, yaw, size = rnd.choice(models), rnd.randrange(360), rnd.uniform(*scale)
+                if keep and px < x1 and py < y1:
+                    z = height(px, py)
+                    e = 1.0
+                    dx = (height(px + e, py) - height(px - e, py)) / (2 * e)
+                    dy = (height(px, py + e) - height(px, py - e)) / (2 * e)
+                    slope = math.degrees(math.atan(math.hypot(dx, dy)))
+                    if (where is None or where(px, py, z, slope)) and self._free(px, py, room):
+                        self.placed.append((self._model(pick), px, py, z - sink, yaw, int(round(size))))
+                        self._rooms.setdefault((int(px // 32), int(py // 32)), []).append((px, py, room))
+                        self._maxroom = max(self._maxroom, room)
+                        count += 1
+                x += spacing
+            y += spacing
+        return count
+
+    def mapmodel_cfg(self, first=0):
+        return mapmodel_cfg([(name, 0, 0) for name in self.models], first)
 
 
 class TerrainMesh:

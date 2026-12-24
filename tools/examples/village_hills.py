@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A village on the smooth hills of hills_mesh.py: houses of cubes on
 flattened ground, joined by dirt paths, and a villager for each house who
-walks to the middle of the village and back home.
+walks to the middle of the village and back home. Trees, bushes, grass
+and stones are scattered around, away from the paths and houses.
 
     python3 tools/examples/village_hills.py ROOT [mapname]
 
@@ -121,6 +122,36 @@ terrain.material("textures/blindabuser/ba_grass_new.png",
                  normalmap="textures/blindabuser/ba_grass_new_nm.png")
 models = terrain.write(ROOT, "generated/" + NAME)
 
+# vegetation: groves where a smooth noise is high, pines up high, a lone tree
+# here and there, bushes, stones on the rocky slopes, tufts of grass; none on
+# paths, yards, the square or the shore
+def grove(x, y):
+    return math.sin(x / 83.0 + 1) * math.cos(y / 71.0) + 0.6 * math.sin((0.6 * x + y) / 47.0) > 0.35
+
+
+def clear(x, y, z, slope):
+    return (z > WATER + 8 and slope < 30 and not terrain.near_path(x, y, extra=10)
+            and not terrain.on_flat(x, y, extra=12) and math.hypot(x - START[0], y - START[1]) > 48)
+
+
+props = lm.Props(seed=7)
+h = terrain.height
+props.scatter(h, ["vini/tree", "wind/trees/tree1", "wind/trees/green1", "vini/tree3"], spacing=30,
+              where=lambda x, y, z, s: clear(x, y, z, s) and s < 28 and grove(x, y),
+              chance=0.95, room=22, scale=(70, 120))
+props.scatter(h, ["vini/pinetree"], spacing=64, chance=0.35, room=24, scale=(80, 120),
+              where=lambda x, y, z, s: clear(x, y, z, s) and z > 185 and not grove(x, y))
+props.scatter(h, ["vini/tree", "wind/trees/green1", "vini/tree2"], spacing=110, chance=0.3, room=30, scale=(80, 110),
+              where=lambda x, y, z, s: clear(x, y, z, s) and not grove(x, y))
+props.scatter(h, ["vini/bush", "wind/trees/shrub1", "ahab/plants1/bush1"], spacing=40, chance=0.35,
+              room=10, scale=(70, 130), where=clear)
+props.scatter(h, ["vini/rock", "vini/rock2"], spacing=48, chance=0.4, room=12, scale=(150, 300),
+              where=lambda x, y, z, s: z > WATER + 4 and s >= 30 and not terrain.near_path(x, y, extra=8))
+props.scatter(h, ["wind/trees/grass1", "vini/grass"], spacing=22, chance=0.45, room=6, scale=(70, 130),
+              where=clear)
+props.scatter(h, ["vini/mushroom"], spacing=40, chance=0.2, room=4, scale=(80, 140),
+              where=lambda x, y, z, s: clear(x, y, z, s) and grove(x, y))
+
 m = lm.Map.new(1024)
 m.fill((0, 0, 0), (1024, 1024, BASE), tex=STONE)
 m.set_material((0, 0, BASE), (1024, 1024, WATER), lm.MAT_WATER)
@@ -128,6 +159,7 @@ for x0, y0, z, w, d, door, wall, _ in plan:
     m.house((x0, y0, z), (w, d), wall=wall, floor=FLOOR, roof=ROOF, base=STONE, door=door)
 m.optimize()
 m.add_models(models)
+m.add_props(props, first=len(models))
 m.add_entity("playerstart", (START[0], START[1], terrain.height(*START) + 4), [0])
 # places for the villagers' rounds (games/platformer/scripts/villager.cfg): 1 is
 # the middle of the village, 10 and up the door of each house, where its villager lives
@@ -144,10 +176,11 @@ m.save(os.path.join(mapdir, NAME + ".ogz"))
 waypoints.save(os.path.join(mapdir, NAME + ".wpt"))
 
 with open(os.path.join(HERE, "..", "..", "games", "platformer", "maps", "side-art.cfg")) as f:
-    art = f.read().replace("mapmodelreset\n", "mapmodelreset\n" + lm.mapmodel_cfg(models), 1)
+    art = f.read().replace("mapmodelreset\n", "mapmodelreset\n" + lm.mapmodel_cfg(models)
+                           + props.mapmodel_cfg(first=len(models)), 1)
 with open(os.path.join(mapdir, NAME + "-art.cfg"), "w") as f:
     f.write(art + EXTRA_TEXTURES)
-print("wrote %d houses, %d villagers, %d tiles, %d waypoints and %s" % (
-    len(plan), len(reached), len(models), len(waypoints.points), os.path.join(mapdir, NAME + ".ogz")))
+print("wrote %d houses, %d villagers, %d tiles, %d plants and stones, %d waypoints and %s" % (
+    len(plan), len(reached), len(models), len(props.placed), len(waypoints.points), os.path.join(mapdir, NAME + ".ogz")))
 for x0, y0, z, w, d, door, _, _ in plan:
     print("  house at (%d, %d), floor %d, %dx%d, door %s" % (x0, y0, z, w, d, door))

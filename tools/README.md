@@ -149,6 +149,22 @@ meet, the nearest one decides. A character is sent round places with
 `r_action_patrol self "10 1" 4000 1` (location entities by tag, waiting
 4 s at each); see `games/platformer/scripts/villager.cfg`.
 
+**Trees, bushes, grass and stones.** `Props` scatters map models over the
+ground by rules, keeping them clear of each other; place the big things
+first:
+
+```python
+props = lm.Props(seed=7)
+props.scatter(t.height, ["vini/tree", "wind/trees/green1"], spacing=30, room=22,
+              where=lambda x, y, z, slope: slope < 28 and not t.near_path(x, y, extra=10))
+props.scatter(t.height, ["wind/trees/grass1"], spacing=22, chance=0.45, room=6)
+m.add_props(props, first=len(models))        # after the terrain tiles
+art += props.mapmodel_cfg(first=len(models))
+```
+
+Trees in media/models collide only at their trunk, and grass, shrubs and
+mushrooms not at all.
+
 **Shaping by hand, smooth in the end.** The editor's heightmap mode shapes
 ground of cubes by hand: E for edit mode, select an area, H, and the mouse
 wheel raises and lowers it (hold 9 and turn the wheel for another brush).
@@ -184,8 +200,9 @@ Examples:
   with grass on the flat, rock on the slopes and sand by the water.
 * `examples/village_hills.py` puts six houses on those hills, on
   flattened ground, with dirt paths from a square that go around the lakes
-  and the houses, and a villager for each house that walks to the square
-  and back. Try it with `/profile_chase`.
+  and the houses, a villager for each house that walks to the square
+  and back, and groves, pines, bushes, grass and stones around. Try it
+  with `/profile_chase`.
 * `examples/sculpt_to_mesh.py` turns ground shaped in the editor into a
   smooth mesh (see above).
 * `bench_terrain.sh` builds the three and prints the frame rate of each at
