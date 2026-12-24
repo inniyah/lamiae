@@ -17,7 +17,9 @@
 // Each kind has its own names, so a counter, a clock and an objective may
 // share one. Signals go to every map, every entity on them and running
 // cutscenes, as r_signal does without a receiver. Everything here is saved
-// with the game.
+// with the game. Rules are the game's, not a map's: a level whose rules
+// should rest while the player is elsewhere pauses its clocks on "leave"
+// and looks at r_clock_paused, or at r_mapname, the map the player is on.
 
 namespace rules
 {
@@ -188,6 +190,11 @@ namespace rules
 		if(c) c->paused = *on != 0;
 	)
 
+	ICOMMAND(r_clock_paused, "s", (const char *name),
+		gameclock *c = getclock("r_clock_paused", name);
+		intret(c && c->paused ? 1 : 0);
+	)
+
 	// minutes and seconds, rounded up while counting down so that 0:00 means done
 	ICOMMAND(r_clock_text, "s", (const char *name),
 		gameclock *c = getclock("r_clock_text", name);
@@ -276,6 +283,9 @@ namespace rules
 
 	ICOMMAND(r_win, "", (), endgame(STATE_WON, "win"));
 	ICOMMAND(r_lose, "", (), endgame(STATE_LOST, "lose"));
+	// r_mapname: the name of the map the player is on
+	ICOMMAND(r_mapname, "", (), result(game::curmap ? game::curmap->name : ""));
+
 	ICOMMAND(r_gamestate, "", (), intret(gamestate));
 	// let the clocks run again after a win or a loss, for packages that carry on
 	ICOMMAND(r_gamestate_reset, "", (), gamestate = STATE_PLAYING);

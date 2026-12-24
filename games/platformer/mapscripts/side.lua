@@ -2,6 +2,8 @@
 -- (src/rpggame/rpgrules.cpp): collect every coin before the clock runs out.
 -- Falling into the water costs a life and sends you back to the last
 -- checkpoint you touched; with no lives or no time left the game is lost.
+-- The rules are this level's: away from it (in the village, say) its clock
+-- stops, the water doesn't count and the hud doesn't show them.
 --
 -- Every CubeScript command is reachable through the engine table, so the
 -- game rules and the RPG commands (r_*) are called like Lua functions.
@@ -23,8 +25,18 @@ e.r_mapscript_signal("load", handler(function()
 	e.r_timer("water", 200, "luacall side_water", "")
 end))
 
+-- leaving the level stops its clock, which also hides the rules (hud_rules.cfg)
+e.r_mapscript_signal("leave", handler(function()
+	if e.r_clock_exists("time") ~= 0 then e.r_clock_pause("time", 1) end
+end))
+
+e.r_mapscript_signal("enter", handler(function()
+	if e.r_clock_exists("time") ~= 0 then e.r_clock_pause("time", 0) end
+end))
+
 function side_water()
 	if e.r_gamestate() ~= 0 then return false end -- stops the timer
+	if e.r_clock_paused("time") ~= 0 then return true end -- not on this level
 	local z = tonumber(e.at(e.r_get_pos("player"), 2))
 	if z < 125 then
 		e.r_counter_add("lives", -1)
