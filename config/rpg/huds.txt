@@ -9,3 +9,14 @@ Examples
 This virtual screenspace makes it easier to define the locations and sizes of the objects.
 
 The hud can be changed at any point in the game, just use r_hud [script] to do so, until proper documentation is available, see the hud_standard.cfg example
+
+The standard hud (hud_standard.cfg) is made of named parts: hover, minimap,
+status, equipment, effects and hotbar. A game keeps the ones it wants by
+executing the file and then taking the others away:
+
+	exec config/rpg/hud_standard.cfg
+	r_hud_remove hotbar
+
+r_hud name [script] adds a part, or replaces the one with that name;
+r_hud_list gives the names of the parts in the order they are drawn, and
+r_clearhud takes them all away.

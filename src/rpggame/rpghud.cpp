@@ -310,6 +310,36 @@ namespace game
 		huds.add(new hudset(name, body));
 	)
 
+	bool drawinghuds = false;
+	vector<char *> hudstoremove; // asked for while drawing: done afterwards
+
+	void removehud(const char *name)
+	{
+		loopv(huds) if(!strcmp(huds[i]->name, name))
+		{
+			delete huds.remove(i);
+			return;
+		}
+	}
+
+	// r_hud_remove name: take one part away, for a game that wants the rest
+	ICOMMAND(r_hud_remove, "s", (const char *name),
+		if(drawinghuds) hudstoremove.add(newstring(name));
+		else removehud(name);
+	)
+
+	// r_hud_list: the names of the parts, in the order they are drawn
+	ICOMMAND(r_hud_list, "", (),
+		vector<char> buf;
+		loopv(huds)
+		{
+			if(i) buf.add(' ');
+			buf.put(huds[i]->name, strlen(huds[i]->name));
+		}
+		buf.add('\0');
+		result(buf.getbuf());
+	)
+
 	void clearhuds()
 	{
 		huds.deletecontents();
@@ -336,7 +366,14 @@ namespace game
 
 		if(rpggui::open()) {}
 		else if(camera::cutscene) camera::render(ceil(hud_right), ceil(hud_bottom));
-		else loopv(huds) rpgexecute(huds[i]->code);
+		else
+		{
+			drawinghuds = true;
+			loopv(huds) rpgexecute(huds[i]->code);
+			drawinghuds = false;
+			loopv(hudstoremove) removehud(hudstoremove[i]);
+			hudstoremove.deletearrays();
+		}
 
 		if(lines.length())
 		{
