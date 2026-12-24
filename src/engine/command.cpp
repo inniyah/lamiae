@@ -3178,6 +3178,18 @@ bool execfile(const char *cfgfile, bool msg)
 }
 ICOMMAND(exec, "sb", (char *file, int *msg), intret(execfile(file, *msg != 0) ? 1 : 0));
 
+// mapoverride [commands]: run the commands allowed to change the map's own
+// variables (sunlight, skylight, fog...) during play, which outside a map's
+// config and edit mode are left as they are. The changes are overrides: the
+// map keeps its values, and gets them back when it is loaded again.
+ICOMMAND(mapoverride, "e", (uint *body),
+{
+    int oldflags = identflags;
+    identflags |= IDF_OVERRIDDEN;
+    execute(body);
+    identflags = oldflags;
+});
+
 const char *escapestring(const char *s)
 {
     stridx = (stridx + 1)%4;
