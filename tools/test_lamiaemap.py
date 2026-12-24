@@ -204,7 +204,9 @@ def village():
     assert m.cube_at(90, 90, 124)[4].tex[5] == 6                     # floor
     assert m.cube_at(96, 86, 190)[4].tex[5] == 7                     # roof near the ridge
     assert m.cube_at(96, 88, 200)[4].is_empty                        # above the ridge
-    assert len(m.entities_of("light")) == 1
+    assert len(m.entities_of("light")) == 1 and m.entities_of("light")[0].attrs[5] == 0
+    m.house((256, 64, 128), (48, 48), lightgroup=3)
+    assert m.entities_of("light")[1].attrs[5] == 3                  # light_3 decides
     for bad in [dict(lo=(60, 64, 128), size=(64, 48)), dict(lo=(64, 64, 128), size=(56, 40)),
                 dict(lo=(64, 64, 128), size=(64, 48), door="up")]:
         try:

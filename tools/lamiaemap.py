@@ -833,15 +833,19 @@ class Map:
         return e
 
     def house(self, lo, size, height=40, wall=3, floor=6, roof=1, base=4,
-              door="-y", windows=True, thickness=8, overhang=8, light=True):
+              door="-y", windows=True, thickness=8, overhang=8, light=True, lightgroup=0):
         """A house of cubes: lo is the (x, y, z) corner of its floor, size its
         (width along x, depth along y). Walls height units high and thickness
         thick, with a door in the wall facing door ("-x", "+x", "-y", "+y"),
         a window in each other wall, a gable roof of 45 degrees along the
         longer side, a stone base under the floor and a light inside. Slots
         as in fill(). Everything should be on a grid of 8, and the shorter
-        side a multiple of 16: the roof's slopes are only exact then. On a TerrainMesh, flatten the ground a little
-        below z (2 units) so that it doesn't show through the floor."""
+        side a multiple of 16: the roof's slopes are only exact then. On a
+        TerrainMesh, flatten the ground a little below z (2 units) so that it
+        doesn't show through the floor. With a lightgroup N, the engine asks
+        the script alias light_N for the light's radius and colour every
+        frame, so scripts can switch it on and off (daynight.lua does so at
+        dusk and dawn)."""
         x0, y0, z = (int(v) for v in lo)
         w, d = (int(v) for v in size)
         x1, y1, top, t, o = x0 + w, y0 + d, z + int(height), int(thickness), int(overhang)
@@ -883,7 +887,7 @@ class Map:
             self.ramp((ridge, y0 - o, top - o), (x1 + o, y1 + o, top + half), "-x", tex=(wall, roof), size=8)
         if light:
             self.add_entity("light", ((x0 + x1) / 2.0, (y0 + y1) / 2.0, top - o - 4),
-                            [max(w, d), 255, 210, 160])
+                            [max(w, d), 255, 210, 160, 0, int(lightgroup)])
 
     def add_models(self, models, first=0, z=0):
         """Place map models: models is a list of (name, x, y), as returned

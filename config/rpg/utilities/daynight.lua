@@ -7,7 +7,8 @@
 --   luacall daynight_start 600000 8      (a day of 10 minutes, starting at 8:00)
 --
 -- The time of day is the game clock "day" (r_clock_*), so saved games keep
--- it; daynight_hour() gives it, daynight_set(hour) moves it. The light is
+-- it; daynight_hour() gives it, daynight_set(hour) moves it, and
+-- daynight_lights() names lights that come on at night (see below). The light is
 -- applied with mapoverride every quarter of a second, and not while editing,
 -- so the map keeps its own values. Change daynight.keys to change the colours:
 -- each key is an hour with its sun (or moon) colour, sky light, ambient light
@@ -28,6 +29,31 @@ daynight.keys = daynight.keys or {
 	{ 20,   0x384458, 0x141A28, 0x0A0C12, 0.25 },
 	{ 24,   0x384458, 0x141A28, 0x0A0C12, 0.25 },
 }
+-- Lights that come on at night: light entities whose sixth attribute is a
+-- group number (lamiaemap's house(lightgroup=...) sets it). The engine asks
+-- the alias light_<group> for their radius and colour every frame; here it
+-- is the light's own size and colour from on until off, fading over half an
+-- hour, and nothing (radius 0) by day. Add groups with daynight_lights().
+daynight.lights = daynight.lights or {}
+
+function daynight_lights(group, radius, colour, on, off)
+	daynight.lights[tonumber(group)] = {
+		radius = tonumber(radius), colour = tonumber(colour) or 0xFFD2A0,
+		on = tonumber(on) or 19, off = tonumber(off) or 6.5,
+	}
+end
+
+-- how much a light is on at an hour, 0 to 1
+local function lit(l, hour)
+	local fade = 0.5
+	local span = (l.off - l.on) % 24
+	local t = (hour - l.on) % 24
+	if t >= span + fade then return 0 end
+	if t < fade then return t / fade end
+	if t > span then return 1 - (t - span) / fade end
+	return 1
+end
+
 -- the sun is up from sunrise to sunset; the moon the rest of the time
 daynight.sunrise, daynight.sunset = 6, 19.5
 
@@ -89,6 +115,14 @@ function daynight_set(hour)
 end
 
 function daynight_apply(hour)
+	for group, l in pairs(daynight.lights) do
+		local k = lit(l, hour)
+		e["light_" .. group] = k > 0
+			and string.format('result "%d %d %d %d"', math.floor(l.radius * (0.5 + 0.5 * k)),
+				math.floor((l.colour >> 16 & 0xFF) * k), math.floor((l.colour >> 8 & 0xFF) * k),
+				math.floor((l.colour & 0xFF) * k))
+			or 'result "0"'
+	end
 	local sun, sky, ambient, bright = daynight_light(hour)
 	local yaw, pitch, up = daynight_sky(hour)
 	e.mapoverride(string.format(

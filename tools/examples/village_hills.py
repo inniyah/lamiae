@@ -156,7 +156,8 @@ m = lm.Map.new(1024)
 m.fill((0, 0, 0), (1024, 1024, BASE), tex=STONE)
 m.set_material((0, 0, BASE), (1024, 1024, WATER), lm.MAT_WATER)
 for x0, y0, z, w, d, door, wall, _ in plan:
-    m.house((x0, y0, z), (w, d), wall=wall, floor=FLOOR, roof=ROOF, base=STONE, door=door)
+    # lights in group 1, which the village's map script turns on at night
+    m.house((x0, y0, z), (w, d), wall=wall, floor=FLOOR, roof=ROOF, base=STONE, door=door, lightgroup=1)
 m.optimize()
 m.add_models(models)
 m.add_props(props, first=len(models))

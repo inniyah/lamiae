@@ -126,7 +126,10 @@ m.house((400, 264, 176), (64, 48), wall=3, floor=6, roof=7, base=4, door="+y")
 
 `house` makes walls with a door and windows, a 45 degree roof along the
 longer side, a stone base and a light inside, all of cubes the editor can
-change afterwards. It needs a grid of 8 and a shorter side that is a
+change afterwards. With `lightgroup=N` the light asks the script alias
+`light_N` for its radius and colour, so `daynight.lua` (in
+`config/rpg/utilities`) can turn it on at dusk: `daynight_lights(N, radius,
+colour, on, off)`. It needs a grid of 8 and a shorter side that is a
 multiple of 16. `t.height(x, y)` gives the ground with its flattening, for
 placing things on it.
 
